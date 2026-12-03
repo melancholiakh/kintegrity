@@ -1382,3 +1382,93 @@ func TestR7_RollingUpdateEarlyPhases(t *testing.T) {
 		}
 	}
 }
+
+func TestR7_MaintenanceTargetBaselineRejectsInlineTamper(t *testing.T) {
+	base5 := makeCohortFingerprints(5, -1)
+	ref := base5[0]
+	target := base5[0]
+	target.HText = append([][]byte(nil), base5[0].HText...)
+	target.HText[0] = append([]byte(nil), base5[0].HText[0]...)
+	target.HText[0][0] ^= 0x55
+
+	cfg := testConfig()
+	cfg.MaintenanceActive = true
+	cfg.MaintenanceTarget = &target
+
+	// 1) N=1: target match -> StatusOK; F_ref unchanged -> StatusOK; rogue inline patch -> StatusCompromised.
+	n1Match := makeCohortFingerprints(1, -1)
+	n1Match[0].HText[0][0] ^= 0x55
+	resN1Match := EvaluateCohortWithHistory(n1Match, nil, &ref, cfg)
+	if resN1Match[0].Status != StatusOK || resN1Match[0].QuorumRatio != 1.0 {
+		t.Fatalf("N=1 matching target_baseline: expected StatusOK, got %+v", resN1Match[0])
+	}
+
+	n1Unchanged := makeCohortFingerprints(1, -1)
+	resN1Unchanged := EvaluateCohortWithHistory(n1Unchanged, nil, &ref, cfg)
+	if resN1Unchanged[0].Status != StatusOK {
+		t.Fatalf("N=1 unchanged F_ref: expected StatusOK, got %+v", resN1Unchanged[0])
+	}
+
+	n1Rogue := makeCohortFingerprints(1, -1)
+	n1Rogue[0].HText[0][0] ^= 0xaa
+	resN1Rogue := EvaluateCohortWithHistory(n1Rogue, nil, &ref, cfg)
+	if resN1Rogue[0].Status != StatusCompromised || len(resN1Rogue[0].AnomalousComponents) == 0 {
+		t.Fatalf("N=1 rogue inline patch: expected StatusCompromised with AnomalousComponents, got %+v", resN1Rogue[0])
+	}
+
+	// 2) N=2: 1 matching target + 1 unchanged -> both StatusOK; 1 matching + 1 rogue -> [StatusOK, StatusCompromised].
+	n2Base := makeCohortFingerprints(2, -1)
+	n2Prev := map[string]fingerprint.Fingerprint{
+		n2Base[0].NodeName: n2Base[0],
+		n2Base[1].NodeName: n2Base[1],
+	}
+	n2Clean := makeCohortFingerprints(2, -1)
+	n2Clean[0].HText[0][0] ^= 0x55
+	resN2Clean := EvaluateCohortWithHistory(n2Clean, n2Prev, nil, cfg)
+	if resN2Clean[0].Status != StatusOK || resN2Clean[1].Status != StatusOK {
+		t.Fatalf("N=2 clean rolling update with target_baseline: expected both StatusOK, got %+v", resN2Clean)
+	}
+
+	n2Rogue := makeCohortFingerprints(2, -1)
+	n2Rogue[0].HText[0][0] ^= 0x55
+	n2Rogue[1].HText[0][0] ^= 0xaa
+	resN2Rogue := EvaluateCohortWithHistory(n2Rogue, n2Prev, nil, cfg)
+	if resN2Rogue[0].Status != StatusOK || resN2Rogue[1].Status != StatusCompromised {
+		t.Fatalf("N=2 rogue inline patch with target_baseline: expected [OK, COMPROMISED], got %+v", resN2Rogue)
+	}
+
+	// 3) N=5: 1/5 matching target -> all OK; 1/5 rogue inline patch without AnomalyReasons -> node 0 COMPROMISED;
+	//    1/5 matching target + AnomalyReasons -> node 0 COMPROMISED.
+	prev5 := make(map[string]fingerprint.Fingerprint, 5)
+	for _, fp := range base5 {
+		prev5[fp.NodeName] = fp
+	}
+	wave5Clean := makeCohortFingerprints(5, -1)
+	wave5Clean[0].HText[0][0] ^= 0x55
+	resN5Clean := EvaluateCohortWithHistory(wave5Clean, prev5, &ref, cfg)
+	for i := 0; i < 5; i++ {
+		if resN5Clean[i].Status != StatusOK {
+			t.Fatalf("N=5 clean rolling update with target_baseline: expected node %d StatusOK, got %+v", i, resN5Clean[i])
+		}
+	}
+
+	wave5Rogue := makeCohortFingerprints(5, -1)
+	wave5Rogue[0].HText[0][0] ^= 0xaa
+	resN5Rogue := EvaluateCohortWithHistory(wave5Rogue, prev5, nil, cfg)
+	if resN5Rogue[0].Status != StatusCompromised || resN5Rogue[0].QuorumRatio != 0.0 {
+		t.Fatalf("N=5 rogue inline patch without AnomalyReasons: expected node 0 StatusCompromised, got %+v", resN5Rogue[0])
+	}
+	for i := 1; i < 5; i++ {
+		if resN5Rogue[i].Status != StatusOK {
+			t.Fatalf("N=5 rogue inline patch: expected unchanged node %d StatusOK, got %+v", i, resN5Rogue[i])
+		}
+	}
+
+	wave5Anom := makeCohortFingerprints(5, -1)
+	wave5Anom[0].HText[0][0] ^= 0x55
+	wave5Anom[0].AnomalyReasons = []string{"ebpf_kprobe_hook"}
+	resN5Anom := EvaluateCohortWithHistory(wave5Anom, prev5, &ref, cfg)
+	if resN5Anom[0].Status != StatusCompromised {
+		t.Fatalf("N=5 matching target_baseline with AnomalyReasons: expected StatusCompromised, got %+v", resN5Anom[0])
+	}
+}

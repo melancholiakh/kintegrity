@@ -342,29 +342,29 @@
     },
     {
       "nodes": 6,
-      "cycle_ms_go": 0.012
+      "cycle_ms_go": 0.0122
     },
     {
       "nodes": 12,
-      "cycle_ms_go": 0.0509
+      "cycle_ms_go": 0.0515
     },
     {
       "nodes": 24,
-      "cycle_ms_go": 0.2126
+      "cycle_ms_go": 0.2149
     },
     {
       "nodes": 36,
-      "cycle_ms_go": 0.4943
+      "cycle_ms_go": 0.49
     },
     {
       "nodes": 50,
-      "cycle_ms_go": 0.9485
+      "cycle_ms_go": 0.9593
     }
   ],
   "fingerprint_benchmark": {
     "events": 416,
-    "ns_per_op": 233887.0,
-    "ms_per_op": 0.2339
+    "ns_per_op": 235514.0,
+    "ms_per_op": 0.2355
   },
   "tools_comparison": [
     {

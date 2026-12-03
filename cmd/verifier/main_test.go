@@ -2404,3 +2404,117 @@ func TestRollingUpdateFullLifecycleAndBaselinePromotion(t *testing.T) {
 		t.Fatalf("expected 0 alerts after baseline promotion, got %d", finalAlerts)
 	}
 }
+
+func TestMaintenanceTargetBaselineAPIAndEnforcement(t *testing.T) {
+	keys := KeyStore{NodeKeys: map[string][]byte{
+		"w1": []byte("w1-secret-key-0123456789abcdefgh"),
+		"w2": []byte("w2-secret-key-0123456789abcdefgh"),
+		"w3": []byte("w3-secret-key-0123456789abcdefgh"),
+	}}
+	cfg := verifier.Config{
+		StaticWeights: []float64{0.35, 0.30, 0.20, 0.15},
+		BehavWeights:  []float64{0.02, 0.02, 0.01},
+		MaxDynSpread:  []float64{100.0, 10000.0, 100.0},
+		Epsilon:       0.08,
+		ThetaDelta:    0.15,
+		MaxJitterMs:   2500,
+		MinEntropy:    0.15,
+	}
+	srv := NewServer(cfg, 5*time.Second, keys, 60*time.Second, nil, nil)
+
+	// Seed clean cohort (tick 1).
+	t0 := time.Now()
+	for idx, n := range []string{"w1", "w2", "w3"} {
+		rep := buildNodePayload(n, 0xffffffff81000000, false, 1, keys.NodeKeys[n])
+		rep.Fingerprint.EDyn = []float64{2.0 + float64(idx)*0.1, 1500.0, 15.0}
+		rep.Fingerprint.TimestampMs = uint64(t0.UnixMilli())
+		rep.HMACSignature = agent.ComputeReportHMAC(rep.Fingerprint, 1, keys.NodeKeys[n])
+		if res, ok := srv.ingestReport(context.Background(), rep, t0); !ok || len(res) == 0 {
+			t.Fatalf("expected initial report for %s accepted", n)
+		}
+	}
+
+	targetRep := buildNodePayload("target", 0xffffffff81000000, false, 1, keys.NodeKeys["w1"])
+	targetRep.Fingerprint.HText[0][0] ^= 0x55
+	targetJSON, err := json.Marshal(maintenanceRequest{
+		DurationS:      600,
+		TargetBaseline: &targetRep.Fingerprint,
+	})
+	if err != nil {
+		t.Fatalf("marshal valid maintenanceRequest: %v", err)
+	}
+
+	// 1. Invalid combination: duration_s=0 with target_baseline -> 400 Bad Request.
+	zeroWithTarget, _ := json.Marshal(maintenanceRequest{
+		DurationS:      0,
+		TargetBaseline: &targetRep.Fingerprint,
+	})
+	recZero := httptest.NewRecorder()
+	srv.AdminHandler().ServeHTTP(recZero, httptest.NewRequest(http.MethodPost, "/api/v1/maintenance", bytes.NewReader(zeroWithTarget)))
+	if recZero.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for duration_s=0 with target_baseline, got %d", recZero.Code)
+	}
+
+	// 2. Invalid schema: empty HText in target_baseline -> 400 Bad Request.
+	badTarget := targetRep.Fingerprint
+	badTarget.HText = nil
+	badJSON, _ := json.Marshal(maintenanceRequest{
+		DurationS:      600,
+		TargetBaseline: &badTarget,
+	})
+	recBad := httptest.NewRecorder()
+	srv.AdminHandler().ServeHTTP(recBad, httptest.NewRequest(http.MethodPost, "/api/v1/maintenance", bytes.NewReader(badJSON)))
+	if recBad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid target_baseline schema, got %d", recBad.Code)
+	}
+
+	// 3. Valid POST /api/v1/maintenance with target_baseline -> 200 OK.
+	recOK := httptest.NewRecorder()
+	srv.AdminHandler().ServeHTTP(recOK, httptest.NewRequest(http.MethodPost, "/api/v1/maintenance", bytes.NewReader(targetJSON)))
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for valid target_baseline, got %d: %s", recOK.Code, recOK.Body.String())
+	}
+
+	// 4. Rolling update: w1 matches target_baseline (StatusOK), w2 gets rogue inline patch (StatusCompromised), w3 unchanged (StatusOK).
+	t1 := t0.Add(5 * time.Second)
+	repW1 := buildNodePayload("w1", 0xffffffff81000000, false, 2, keys.NodeKeys["w1"])
+	repW1.Fingerprint.HText[0][0] ^= 0x55
+	repW1.Fingerprint.EDyn = []float64{2.1, 1500.0, 15.0}
+	repW1.Fingerprint.TimestampMs = uint64(t1.UnixMilli())
+	repW1.HMACSignature = agent.ComputeReportHMAC(repW1.Fingerprint, 2, keys.NodeKeys["w1"])
+	srv.ingestReport(context.Background(), repW1, t1)
+
+	repW2 := buildNodePayload("w2", 0xffffffff81000000, false, 2, keys.NodeKeys["w2"])
+	repW2.Fingerprint.HText[0][0] ^= 0xaa // Rogue inline patch without AnomalyReasons
+	repW2.Fingerprint.EDyn = []float64{2.2, 1500.0, 15.0}
+	repW2.Fingerprint.TimestampMs = uint64(t1.UnixMilli())
+	repW2.HMACSignature = agent.ComputeReportHMAC(repW2.Fingerprint, 2, keys.NodeKeys["w2"])
+	srv.ingestReport(context.Background(), repW2, t1)
+
+	repW3 := buildNodePayload("w3", 0xffffffff81000000, false, 2, keys.NodeKeys["w3"])
+	repW3.Fingerprint.EDyn = []float64{2.3, 1500.0, 15.0}
+	repW3.Fingerprint.TimestampMs = uint64(t1.UnixMilli())
+	repW3.HMACSignature = agent.ComputeReportHMAC(repW3.Fingerprint, 2, keys.NodeKeys["w3"])
+	resT1, _ := srv.ingestReport(context.Background(), repW3, t1)
+
+	statusByNode := make(map[string]verifier.DecisionStatus, len(resT1))
+	for _, r := range resT1 {
+		statusByNode[r.NodeName] = r.Status
+	}
+	if statusByNode["w1"] != verifier.StatusOK || statusByNode["w2"] != verifier.StatusCompromised || statusByNode["w3"] != verifier.StatusOK {
+		t.Fatalf("unexpected verdicts during target_baseline rolling update: %+v", resT1)
+	}
+
+	// 5. Closing maintenance window clears maintenanceTargets.
+	recClose := httptest.NewRecorder()
+	srv.AdminHandler().ServeHTTP(recClose, httptest.NewRequest(http.MethodPost, "/api/v1/maintenance", strings.NewReader(`{"duration_s":0}`)))
+	if recClose.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK closing maintenance, got %d", recClose.Code)
+	}
+	srv.mu.Lock()
+	targetCount := len(srv.maintenanceTargets)
+	srv.mu.Unlock()
+	if targetCount != 0 {
+		t.Fatalf("expected maintenanceTargets cleared after closing window, got %d", targetCount)
+	}
+}

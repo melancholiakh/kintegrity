@@ -154,9 +154,10 @@ type Server struct {
 	insecureDev bool
 	whitelist   map[string]struct{} // nil = disabled (unit tests without explicit policy); non-nil = strict Control-Plane policy
 
-	mu               sync.Mutex
-	maintenanceUntil time.Time
-	cohorts          map[string]map[string]fingerprint.Fingerprint
+	mu                 sync.Mutex
+	maintenanceUntil   time.Time
+	maintenanceTargets map[string]*fingerprint.Fingerprint
+	cohorts            map[string]map[string]fingerprint.Fingerprint
 	prevCohorts      map[string]map[string]fingerprint.Fingerprint
 	cohortEvalGen    map[string]uint64
 	baselines        map[string]*fingerprint.Fingerprint
@@ -224,11 +225,12 @@ func NewServer(cfg verifier.Config, period time.Duration, keys KeyStore, suppres
 		k8sEvents:        k8s,
 		k8sEventCh:       eventCh,
 		k8sEventsDropped: k8sEventsDropped,
-		cohorts:          make(map[string]map[string]fingerprint.Fingerprint),
-		prevCohorts:      make(map[string]map[string]fingerprint.Fingerprint),
-		cohortEvalGen:    make(map[string]uint64),
-		baselines:        make(map[string]*fingerprint.Fingerprint),
-		states:           make(map[string]*verifier.NodeState),
+		cohorts:            make(map[string]map[string]fingerprint.Fingerprint),
+		prevCohorts:        make(map[string]map[string]fingerprint.Fingerprint),
+		cohortEvalGen:      make(map[string]uint64),
+		baselines:          make(map[string]*fingerprint.Fingerprint),
+		maintenanceTargets: make(map[string]*fingerprint.Fingerprint),
+		states:             make(map[string]*verifier.NodeState),
 		nodeCohort:       make(map[string]string),
 		latest:           make(map[string][]verifier.ComparisonResult),
 		registry:         reg,
@@ -387,6 +389,7 @@ func (s *Server) SetMaintenanceWindow(d time.Duration) {
 	s.mu.Lock()
 	if d <= 0 {
 		s.maintenanceUntil = time.Time{}
+		s.maintenanceTargets = make(map[string]*fingerprint.Fingerprint)
 	} else {
 		s.maintenanceUntil = time.Now().Add(d)
 	}
@@ -439,7 +442,14 @@ func (s *Server) ingestReport(_ context.Context, rep agent.SignedReport, now tim
 
 	s.mu.Lock()
 	evalCfg := s.cfg
+	if !s.maintenanceUntil.IsZero() && !now.Before(s.maintenanceUntil) {
+		s.maintenanceUntil = time.Time{}
+		s.maintenanceTargets = make(map[string]*fingerprint.Fingerprint)
+	}
 	evalCfg.MaintenanceActive = s.cfg.MaintenanceActive || (!s.maintenanceUntil.IsZero() && now.Before(s.maintenanceUntil))
+	if evalCfg.MaintenanceActive {
+		evalCfg.MaintenanceTarget = s.maintenanceTargets[cohortID]
+	}
 	existingSt, hasState := s.states[node]
 	if hasState && verifier.IsIdempotentRetry(rep, uint64(now.UnixMilli()), existingSt, evalCfg) {
 		cohortKey := s.nodeCohort[node]
@@ -1069,8 +1079,9 @@ func (s *Server) handleLatestFingerprint(w http.ResponseWriter, r *http.Request)
 }
 
 type maintenanceRequest struct {
-	DurationS       int64 `json:"duration_s"`
-	PromoteBaseline bool  `json:"promote_baseline,omitempty"`
+	DurationS       int64                    `json:"duration_s"`
+	PromoteBaseline bool                     `json:"promote_baseline,omitempty"`
+	TargetBaseline  *fingerprint.Fingerprint `json:"target_baseline,omitempty"`
 }
 
 type maintenanceResponse struct {
@@ -1097,6 +1108,16 @@ func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {
 	if req.DurationS > 0 && req.PromoteBaseline {
 		http.Error(w, "promote_baseline is only valid when closing maintenance with duration_s=0", http.StatusBadRequest)
 		return
+	}
+	if req.DurationS == 0 && req.TargetBaseline != nil {
+		http.Error(w, "target_baseline is only valid when opening maintenance with duration_s > 0", http.StatusBadRequest)
+		return
+	}
+	if req.TargetBaseline != nil {
+		if strings.TrimSpace(req.TargetBaseline.CohortID) == "" || !verifier.HasValidDigestSchema(*req.TargetBaseline) {
+			http.Error(w, "invalid target_baseline: cohort_id and valid digest schema required", http.StatusBadRequest)
+			return
+		}
 	}
 	now := time.Now()
 	s.mu.Lock()
@@ -1162,8 +1183,13 @@ func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.DurationS == 0 {
 		s.maintenanceUntil = time.Time{}
+		s.maintenanceTargets = make(map[string]*fingerprint.Fingerprint)
 	} else {
 		s.maintenanceUntil = now.Add(time.Duration(req.DurationS) * time.Second)
+		if req.TargetBaseline != nil {
+			targetCopy := *req.TargetBaseline
+			s.maintenanceTargets[targetCopy.CohortID] = &targetCopy
+		}
 	}
 	until := s.maintenanceUntil
 	s.mu.Unlock()

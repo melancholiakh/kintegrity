@@ -48,9 +48,10 @@ type Config struct {
 	ThetaDelta               float64   // Critical deviation threshold theta_Delta
 	MaxJitterMs              uint64    // tau_max for report arrival validation
 	MinEntropy               float64   // eta_min for dynamic metric entropy check
-	MaintenanceActive        bool      // R7: declared kernel update / livepatch window
-	RequireBaselineColdStart bool      // R5: fail-safe without F_ref and prevCohort -> StatusSuspicious instead of inversion
-	EvalMode                 EvalMode  // "" is treated as EvalModeFull
+	MaintenanceActive        bool                     // R7: declared kernel update / livepatch window
+	MaintenanceTarget        *fingerprint.Fingerprint // Expected F_ref_new for current cohort during R7 (nil = no declared target)
+	RequireBaselineColdStart bool                     // R5: fail-safe without F_ref and prevCohort -> StatusSuspicious instead of inversion
+	EvalMode                 EvalMode                 // "" is treated as EvalModeFull
 }
 
 // MaxDynHistoryWindow defines how many recent snapshots are evaluated for temporal EDyn entropy.
@@ -350,6 +351,34 @@ func isSingleCleanUpdateWave(cohort []fingerprint.Fingerprint, drifted []bool, c
 	return len(driftedIdx) > 0
 }
 
+// evaluateMaintenanceTarget evaluates a single node when MaintenanceActive && MaintenanceTarget != nil.
+func evaluateMaintenanceTarget(fp fingerprint.Fingerprint, prevCohort map[string]fingerprint.Fingerprint, ref *fingerprint.Fingerprint, cfg Config, baseMedDev float64, baseStatus DecisionStatus) (DecisionStatus, float64, float64, string, []string) {
+	dTarget := PairwiseDistance(fp, *cfg.MaintenanceTarget, cfg)
+	anomReasons := append([]string(nil), fp.AnomalyReasons...)
+	if len(fp.AnomalyReasons) > 0 {
+		dev := sanitizeFloat(math.Max(baseMedDev, math.Max(dTarget, cfg.ThetaDelta)), 1.0)
+		return StatusCompromised, dev, 0.0, "signed local kernel integrity anomaly detected", anomReasons
+	}
+	if dTarget <= cfg.Epsilon {
+		return StatusOK, sanitizeFloat(dTarget, 0.0), 1.0, "matches declared maintenance target_baseline", nil
+	}
+	if ref != nil {
+		dRef := PairwiseDistance(fp, *ref, cfg)
+		if dRef < cfg.ThetaDelta {
+			return StatusOK, sanitizeFloat(dRef, 0.0), 1.0, "unchanged clean node preserved during rolling update", nil
+		}
+	} else if prev, ok := prevCohort[fp.NodeName]; ok {
+		if staticDigestDistance(fp, prev, cfg) < cfg.ThetaDelta {
+			return StatusOK, sanitizeFloat(PairwiseDistance(fp, prev, cfg), 0.0), 1.0, "unchanged clean node preserved during rolling update", nil
+		}
+	} else if baseStatus == StatusOK {
+		return StatusOK, sanitizeFloat(baseMedDev, 0.0), 1.0, "unchanged clean node preserved during rolling update", nil
+	}
+	dev := sanitizeFloat(math.Max(baseMedDev, dTarget), 1.0)
+	anomReasons = appendDigestMismatchesAgainstBaseline(anomReasons, fp, *cfg.MaintenanceTarget, "target_baseline")
+	return StatusCompromised, dev, 0.0, "node deviated from declared maintenance target_baseline", anomReasons
+}
+
 // EvaluateCohort computes Eqs. (3.6)-(3.8) across all N nodes in an equivalence cohort,
 // handling N=2 small cohorts and reference-baseline fallback F_ref.
 func EvaluateCohort(cohort []fingerprint.Fingerprint, ref *fingerprint.Fingerprint, cfg Config) []ComparisonResult {
@@ -407,6 +436,20 @@ func EvaluateCohortWithHistory(cohort []fingerprint.Fingerprint, prevCohort map[
 	}
 
 	if n == 1 {
+		if cfg.MaintenanceActive && cfg.MaintenanceTarget != nil {
+			status, dev, qRatio, reason, anomReasons := evaluateMaintenanceTarget(evalCohort[0], prevCohort, ref, cfg, 0.0, StatusSuspicious)
+			return []ComparisonResult{{
+				NodeName:            evalCohort[0].NodeName,
+				CohortID:            evalCohort[0].CohortID,
+				Status:              status,
+				Deviation:           dev,
+				MedianDeviation:     dev,
+				QuorumRatio:         qRatio,
+				IntegrityValid:      true,
+				Reason:              reason,
+				AnomalousComponents: anomReasons,
+			}}
+		}
 		status := StatusSuspicious
 		reason := "single-node cohort without peers"
 		dev := 0.0
@@ -468,6 +511,21 @@ func EvaluateCohortWithHistory(cohort []fingerprint.Fingerprint, prevCohort map[
 		}
 
 		for i := 0; i < 2; i++ {
+			if cfg.MaintenanceActive && cfg.MaintenanceTarget != nil {
+				status, dev, qRatio, reason, anomReasons := evaluateMaintenanceTarget(evalCohort[i], prevCohort, ref, cfg, d, StatusSuspicious)
+				results = append(results, ComparisonResult{
+					NodeName:            evalCohort[i].NodeName,
+					CohortID:            evalCohort[i].CohortID,
+					Status:              status,
+					Deviation:           dev,
+					MedianDeviation:     dev,
+					QuorumRatio:         qRatio,
+					IntegrityValid:      true,
+					Reason:              reason,
+					AnomalousComponents: anomReasons,
+				})
+				continue
+			}
 			status := StatusOK
 			reason := "pair consensus confirmed"
 			dev := d
@@ -649,6 +707,22 @@ func EvaluateCohortWithHistory(cohort []fingerprint.Fingerprint, prevCohort map[
 		} else {
 			status = StatusSuspicious
 			reason = "ambiguous intermediate quorum state"
+		}
+
+		if cfg.MaintenanceActive && cfg.MaintenanceTarget != nil {
+			tStatus, tMedDev, tQRatio, tReason, tAnom := evaluateMaintenanceTarget(evalCohort[i], prevCohort, ref, cfg, medDev, status)
+			results = append(results, ComparisonResult{
+				NodeName:            evalCohort[i].NodeName,
+				CohortID:            evalCohort[i].CohortID,
+				Status:              tStatus,
+				Deviation:           sanitizeFloat(meanDev, 1.0),
+				MedianDeviation:     tMedDev,
+				QuorumRatio:         tQRatio,
+				IntegrityValid:      true,
+				Reason:              tReason,
+				AnomalousComponents: tAnom,
+			})
+			continue
 		}
 
 		// (b) R5 cold-start guard: fail-safe to StatusSuspicious without F_ref/prevCohort.
