@@ -1,0 +1,87 @@
+### 1. R6 REPRODUCTION: modprobe nf_tables + nft_quota on worker-04 with --allow-signed-autoload=false (all 5 workers) ###
+MODPROBE_UTC=2026-12-02T10:38:18.113Z
+WORKER04_LSMOD=nft_quota              12288  0;nf_tables             364544  448 nft_compat,nft_log,nft_quota,nft_chain_nat,nft_limit;nfnetlink              20480  14 nft_compat,nfnetlink_acct,nf_conntrack_netlink,nf_tables,ip_set,nfnetlink_log;libcrc32c              12288  5 nf_conntrack,nf_nat,btrfs,nf_tables,raid456;
+--- STATUS WITH --allow-signed-autoload=false ---
+{"cohort-68eaadd44bdc":[{"NodeName":"worker-05","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.07633958270396564,"MedianDeviation":0.0013541743777461005,"QuorumRatio":0.75,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-01","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.07575918120944139,"MedianDeviation":0.0009522649399226142,"QuorumRatio":0.75,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-02","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.07563204042355103,"MedianDeviation":0.0008091461908030199,"QuorumRatio":0.75,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-03","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.07577198142162105,"MedianDeviation":0.0012187055653628172,"QuorumRatio":0.75,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-04","CohortID":"cohort-68eaadd44bdc","Status":1,"Deviation":0.3007145510586307,"MedianDeviation":0.3005856773784197,"QuorumRatio":0,"IntegrityValid":true,"Reason":"kernel fingerprint diverged from cohort quorum","AnomalousComponents":["digest_mismatch[DTables]: static digest diverged from cohort majority"]}]}
+
+--- METRICS WITH --allow-signed-autoload=false ---
+kintegrity_alerts_total{node="worker-04",severity="CRITICAL"} 5
+kintegrity_ingest_reports_total{integrity_valid="false",node="worker-04"} 1
+kintegrity_ingest_reports_total{integrity_valid="true",node="worker-04"} 4
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-04"} 0.30045619405003376
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-04"} 0
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-04"} 1
+
+### 2. R7 MAINTENANCE API + R6 FIX (--allow-signed-autoload=true across all 5 workers while nf_tables+nft_quota remain loaded) ###
+ENABLE_RESP={"duration_s":120,"maintenance_active":true,"maintenance_until":"2026-12-02T10:40:35Z"}
+ HTTP=200
+--- STATUS DURING MAINTENANCE WINDOW (--allow-signed-autoload=true, nft_quota loaded on worker-04) ---
+{"cohort-68eaadd44bdc":[{"NodeName":"worker-05","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.00042147447594221784,"MedianDeviation":0.00038508482676224607,"QuorumRatio":1,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-01","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.0006177146193113934,"MedianDeviation":0.0006329223416965352,"QuorumRatio":1,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-02","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.00044234544368415335,"MedianDeviation":0.00041301075268817205,"QuorumRatio":1,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-03","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.00037372178777017487,"MedianDeviation":0.00038259530791788857,"QuorumRatio":1,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-04","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.0005614857173889432,"MedianDeviation":0.0005646959921798632,"QuorumRatio":1,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null}]}
+
+DISABLE_RESP={"duration_s":0,"maintenance_active":false}
+ HTTP=200
+--- STATUS AFTER MAINTENANCE DISABLED ---
+{"cohort-68eaadd44bdc":[{"NodeName":"worker-05","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.00034025116099761863,"MedianDeviation":0.00024054240019660578,"QuorumRatio":1,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-01","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.00039565495149666575,"MedianDeviation":0.0002328115938626372,"QuorumRatio":1,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-02","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.0008343586275573946,"MedianDeviation":0.0008693755855375725,"QuorumRatio":1,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-03","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.0003391145577323315,"MedianDeviation":0.00022081560672718018,"QuorumRatio":1,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-04","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.00032068979638856363,"MedianDeviation":0.00019911656135210892,"QuorumRatio":1,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null}]}
+
+--- METRICS WITH --allow-signed-autoload=true ---
+kintegrity_alerts_total{node="worker-04",severity="CRITICAL"} 38
+kintegrity_ingest_reports_total{integrity_valid="false",node="worker-04"} 12
+kintegrity_ingest_reports_total{integrity_valid="true",node="worker-04"} 12
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-04"} 0.0005305362379555928
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-04"} 1
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-04"} 0
+--- VERIFIER LOGS (LAST 10) ---
+2026/12/02 10:39:45 integrity check failed node=worker-04 seq=8 expectedSeq=11 jitterMs=49974 hmacLen=32 policyViolation=false dyn=[8 1289 20.43010752688172]
+{"timestamp":"2026-12-02T10:39:48.305183193Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-04","cohort":"cohort-68eaadd44bdc","delta_i":0,"quorum_q":0,"status":"COMPROMISED","reason":"agent heartbeat lost for 57.606s (\u003e 7.5s): V_i(t)=0"}
+{"timestamp":"2026-12-02T10:39:50.305183855Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-04","cohort":"cohort-68eaadd44bdc","delta_i":0,"quorum_q":0,"status":"COMPROMISED","reason":"agent heartbeat lost for 59.606s (\u003e 7.5s): V_i(t)=0"}
+2026/12/02 10:39:50 integrity check failed node=worker-04 seq=9 expectedSeq=11 jitterMs=54975 hmacLen=32 policyViolation=false dyn=[8 1230 20.950323974082075]
+{"timestamp":"2026-12-02T10:39:53.305183331Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-04","cohort":"cohort-68eaadd44bdc","delta_i":0,"quorum_q":0,"status":"COMPROMISED","reason":"agent heartbeat lost for 1m2.606s (\u003e 7.5s): V_i(t)=0"}
+{"timestamp":"2026-12-02T10:39:55.305183631Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-04","cohort":"cohort-68eaadd44bdc","delta_i":0,"quorum_q":0,"status":"COMPROMISED","reason":"agent heartbeat lost for 1m4.606s (\u003e 7.5s): V_i(t)=0"}
+2026/12/02 10:39:55 integrity check failed node=worker-04 seq=10 expectedSeq=11 jitterMs=59973 hmacLen=32 policyViolation=false dyn=[8 1539 22.07792207792208]
+{"timestamp":"2026-12-02T10:39:58.305183379Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-04","cohort":"cohort-68eaadd44bdc","delta_i":0,"quorum_q":0,"status":"COMPROMISED","reason":"agent heartbeat lost for 1m7.606s (\u003e 7.5s): V_i(t)=0"}
+{"timestamp":"2026-12-02T10:40:00.30518351Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-04","cohort":"cohort-68eaadd44bdc","delta_i":0,"quorum_q":0,"status":"COMPROMISED","reason":"agent heartbeat lost for 1m9.606s (\u003e 7.5s): V_i(t)=0"}
+2026/12/02 10:40:00 integrity check failed node=worker-04 seq=11 expectedSeq=11 jitterMs=64976 hmacLen=32 policyViolation=false dyn=[8 1208 20.302375809935207]
+
+### 3. CLEAN 5-WORKER SOAK WITH POD CHURN + NFT/IPTABLES ACTIVITY ###
+SOAK_START_UTC=2026-12-02T10:40:42.770Z TARGET_SECONDS=18000 ALERTS_BEFORE=68 TICKS_BEFORE=126
+SOAK_END_UTC=2026-12-02T15:39:16.113Z ACTUAL_SECONDS=18025 ALERTS_AFTER=68 NEW_ALERTS=0 TICKS_DELTA=17911
+--- FINAL CLEAN METRICS ---
+kintegrity_alerts_total{node="worker-01",severity="CRITICAL"} 7
+kintegrity_alerts_total{node="worker-01",severity="WARNING"} 1
+kintegrity_alerts_total{node="worker-02",severity="CRITICAL"} 6
+kintegrity_alerts_total{node="worker-03",severity="CRITICAL"} 7
+kintegrity_alerts_total{node="worker-04",severity="CRITICAL"} 41
+kintegrity_alerts_total{node="worker-05",severity="CRITICAL"} 6
+kintegrity_ingest_reports_total{integrity_valid="false",node="worker-04"} 14
+kintegrity_ingest_reports_total{integrity_valid="true",node="worker-01"} 3611
+kintegrity_ingest_reports_total{integrity_valid="true",node="worker-02"} 3611
+kintegrity_ingest_reports_total{integrity_valid="true",node="worker-03"} 3610
+kintegrity_ingest_reports_total{integrity_valid="true",node="worker-04"} 3598
+kintegrity_ingest_reports_total{integrity_valid="true",node="worker-05"} 3611
+kintegrity_k8s_events_dropped_total 0
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-01"} 0.0008450819860107788
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-02"} 0.0005789455327281415
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-03"} 0.0004490652637123225
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-04"} 0.0004199944092092429
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-05"} 0.0006080163872312211
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-01"} 1
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-02"} 1
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-03"} 1
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-04"} 1
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-05"} 1
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-01"} 0
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-02"} 0
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-03"} 0
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-04"} 0
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-05"} 0
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.0001"} 17886
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.0005"} 18006
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.001"} 18019
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.0025"} 18028
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.005"} 18029
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.01"} 18033
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.025"} 18039
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.05"} 18040
+kintegrity_verify_cycle_duration_seconds_bucket{le="+Inf"} 18041
+kintegrity_verify_cycle_duration_seconds_sum 0.6134467170000002
+kintegrity_verify_cycle_duration_seconds_count 18041

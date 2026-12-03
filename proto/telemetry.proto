@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+package kintegrity.telemetry.v1;
+
+option go_package = "github.com/melancholiakh/kintegrity/proto;telemetrypb";
+
+// Metadata describing the node kernel build and cohort classification.
+message KernelMetadata {
+  string node_name = 1;
+  string kernel_release = 2;
+  string elf_build_id = 3;
+  string arch = 4;
+  string node_pool = 5;
+  repeated string loaded_whitelisted_modules = 6;
+}
+
+// KernelFingerprint represents F_i(t) = <M_i, H_text, D_tables, P_vfs, E_dyn>.
+message KernelFingerprint {
+  KernelMetadata meta = 1;
+  repeated bytes h_text = 2;       // Immutable .text BLAKE3 digests
+  repeated bytes d_tables = 3;     // Normalized sys_call_table, modules, and IDT digests
+  repeated bytes p_vfs = 4;        // Normalized VFS, ftrace/kprobe, and LSM pointer table digests
+  repeated double e_dyn = 5;       // Dynamic behavioral vector (z_i,r)
+  uint64 unix_timestamp_ms = 6;
+  string cohort_id = 7;
+  repeated string anomaly_reasons = 8;
+}
+
+// SignedReport represents R_i(t) = <F_i(t), c_i(t), sigma_i>.
+message SignedReport {
+  KernelFingerprint fingerprint = 1;
+  uint64 monotonic_counter = 2;
+  bytes hmac_signature = 3;
+}
+
+enum VerdictStatus {
+  VERDICT_STATUS_UNSPECIFIED = 0;
+  VERDICT_OK = 1;          // D(u_i, t) = 0
+  VERDICT_COMPROMISED = 2; // D(u_i, t) = 1
+  VERDICT_SUSPICIOUS = 3;  // D(u_i, t) = 2
+}
+
+message AnomalyVerdict {
+  string node_name = 1;
+  string cohort_id = 2;
+  VerdictStatus status = 3;
+  double median_deviation = 4;   // Delta_i(t)
+  double quorum_ratio = 5;       // Q_i(t)
+  bool integrity_valid = 6;      // V_i(t)
+  string reason = 7;
+  repeated string anomalous_components = 8;
+  uint64 evaluated_at_ms = 9;
+}
+
+message IngestAck {
+  bool accepted = 1;
+  AnomalyVerdict verdict = 2;
+}
+
+service TelemetryIngestService {
+  rpc SubmitReport(SignedReport) returns (IngestAck);
+  rpc StreamReports(stream SignedReport) returns (stream IngestAck);
+}

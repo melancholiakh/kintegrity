@@ -1,0 +1,441 @@
+{
+  "methodology_note": "Raw live 6-node VirtualBox+k3s captures parsed from software/benchmarks/raw_live/ (live_testbed, overhead_by_period, diamorphine_detection.log, chkrootkit 0.58b-1 live test) + compiled Go TestModelVerification120Scenarios functional verification on persistent hooks (80/0/40/0) + analytical TOCTOU bound P_FN = max(0, 1 - T_life/Delta_t) without async trigger + Go BenchmarkEvaluateCohort_N (scaling) & BenchmarkBuildFingerprint + qualitative-architectural comparison (tools_comparison).",
+  "live_testbed": {
+    "cluster": "VirtualBox + k3s v1.31.14+k3s1 (1 control-plane + 5 worker VMs, Ubuntu 24.04, Linux 6.8.0-149-generic, 1 vCPU)",
+    "cohort_id": "cohort-68eaadd44bdc",
+    "clean_5node_delta_range": [
+      0.00037,
+      0.00056
+    ],
+    "clean_5node_quorum_ratio": 1.0,
+    "compromised_5node_deltas": {
+      "worker-01": 0.00077,
+      "worker-02": 0.0009,
+      "worker-03": 0.65038,
+      "worker-04": 0.00112,
+      "worker-05": 0.00085
+    },
+    "compromised_5node_quorum": {
+      "worker-01": 0.75,
+      "worker-02": 0.75,
+      "worker-03": 0.0,
+      "worker-04": 0.75,
+      "worker-05": 0.75
+    },
+    "diamorphine_live": {
+      "node": "worker-03",
+      "inject_utc": "2026-11-30T15:01:30.906Z",
+      "alert_utc": "2026-11-30T15:01:31.338229413Z",
+      "detection_latency_s": 0.43,
+      "delta_i": 0.655,
+      "persistent_delta_i": 0.6504,
+      "quorum_q": 0.0,
+      "tainted": 12288,
+      "lsmod_count": 0,
+      "anomalous_components": [
+        "modules_list[diamorphine]: DKOM hidden module load absent from active module list"
+      ],
+      "k8s_event": "Warning/KernelIntegrityViolation on Node/worker-03"
+    },
+    "watchdog_kill_live": {
+      "node": "worker-02",
+      "deadline_s": 7.5,
+      "detected_after_s": 7.928,
+      "reason": "agent heartbeat lost for 7.928s (> 7.5s): V_i(t)=0"
+    },
+    "chkrootkit_vs_kintegrity_live": {
+      "node": "worker-03",
+      "chkrootkit_version": "0.58b-1",
+      "chkrootkit_lkm_detected": false,
+      "chkrootkit_lkm_result": "not found (0% detection, false positives on twisted/.gitignore and vdso/.build-id)",
+      "kintegrity_result": "CRITICAL COMPROMISED (delta_i=0.6550 initial / 0.6504 persistent, quorum_q=0.00)"
+    },
+    "live_5worker_period5s": {
+      "mean_cpu_pct": 0.3,
+      "cpu_range_pct": [
+        0.2,
+        0.4
+      ],
+      "mean_rss_mb": 75.37,
+      "rss_range_mb": [
+        63.08,
+        78.89
+      ],
+      "syscall_10trial_base_us": 3.3709,
+      "syscall_10trial_base_iqr_us": 0.077,
+      "syscall_10trial_agent_us": 3.6155,
+      "syscall_10trial_agent_iqr_us": 0.1444
+    },
+    "ablation": {
+      "A_local_only_preloaded": {
+        "mode": "A_local_only_preloaded",
+        "preloaded": true,
+        "disable_async_trigger": false,
+        "eval_mode": "local-only",
+        "node": "worker-03",
+        "status": 0,
+        "delta_i": 0.0,
+        "quorum_q": 0.0,
+        "latency_s": null,
+        "anomalous_components": "",
+        "notes": "local-only blind to preloaded hidden LKM and x64_sys_call inline patch (FN)"
+      },
+      "B_quorum_only_preloaded": {
+        "mode": "B_quorum_only_preloaded",
+        "preloaded": true,
+        "disable_async_trigger": true,
+        "eval_mode": "quorum-only",
+        "node": "worker-03",
+        "status": 1,
+        "delta_i": 0.350303,
+        "quorum_q": 0.0,
+        "latency_s": 5.92,
+        "anomalous_components": "digest_mismatch[HText]: static digest diverged from cohort majority",
+        "notes": "inter-node quorum detects x64_sys_call HText mismatch without async trigger"
+      },
+      "A2_local_only_live": {
+        "mode": "A2_local_only_live",
+        "preloaded": false,
+        "disable_async_trigger": false,
+        "eval_mode": "local-only",
+        "node": "worker-03",
+        "status": 1,
+        "delta_i": 0.15,
+        "quorum_q": 0.0,
+        "latency_s": 0.345,
+        "anomalous_components": "modules_list[diamorphine]: DKOM hidden module load absent from active module list",
+        "notes": "local-only catches live module_load DKOM only (ThetaDelta=0.15) but not x64_sys_call"
+      },
+      "C_full_live": {
+        "mode": "C_full_live",
+        "preloaded": false,
+        "disable_async_trigger": false,
+        "eval_mode": "full",
+        "node": "worker-03",
+        "status": 1,
+        "delta_i": 0.657384,
+        "quorum_q": 0.0,
+        "latency_s": 0.337,
+        "anomalous_components": "modules_list[diamorphine]: DKOM hidden module load absent from active module list",
+        "notes": "full mode catches both HText (x64_sys_call) and DTables (DKOM) sub-second"
+      }
+    },
+    "diamorphine_10trials": {
+      "count": 10,
+      "min_s": 0.26,
+      "q1_s": 0.289,
+      "median_s": 0.3435,
+      "q3_s": 0.355,
+      "iqr_s": 0.066,
+      "max_s": 0.464,
+      "detected_count": 10,
+      "delta_i_min": 0.655,
+      "delta_i_max": 0.6596,
+      "quorum_q": 0.0
+    },
+    "watchdog_10trials": {
+      "count": 10,
+      "min_s": 3.58,
+      "q1_s": 6.383,
+      "median_s": 6.9015,
+      "q3_s": 7.442,
+      "iqr_s": 1.059,
+      "max_s": 7.894,
+      "detected_count": 10,
+      "recovered_count": 10,
+      "heartbeat_lost_min_s": 8.23,
+      "heartbeat_lost_max_s": 8.253
+    },
+    "tracee_vs_kintegrity_live": {
+      "node": "worker-03",
+      "tracee_version": "v0.24.1",
+      "events_emitted_diamorphine": [
+        "hidden_kernel_module"
+      ],
+      "hidden_kernel_module_detected": true,
+      "hooked_syscall_count": 0,
+      "kovid_events_count": 0,
+      "kintegrity_diamorphine_10trials": "10/10 (median 0.344s)",
+      "kintegrity_kovid_10trials": "10/10 (median 0.355s)",
+      "kintegrity_kovid_transient_latency_s": 2.99
+    },
+    "kovid_live_attempt": {
+      "node": "worker-03",
+      "procname_override": "kvdproc",
+      "insmod_rc": 0,
+      "persistent_loaded": true,
+      "lsmod_count": 1,
+      "tainted": 0,
+      "kernel_load_failed_reason": "",
+      "detection_latency_s": 2.99,
+      "transient_detection_latency_s": 2.99,
+      "delta_i_min": 0.45,
+      "delta_i_max": 0.474,
+      "persistent_status": 1,
+      "persistent_delta_i": 0.4517,
+      "anomalous_components": [
+        "modules_list[kovid]: module absent from /sys/module (sysfs DKOM)",
+        "modules_list[kovid]: unsigned out-of-tree kernel module (taint 'E')"
+      ],
+      "tracee_events_kovid": [],
+      "tracee_events_count": 0
+    },
+    "kovid_10trials": {
+      "count": 10,
+      "min_s": 0.272,
+      "q1_s": 0.325,
+      "median_s": 0.355,
+      "q3_s": 0.475,
+      "iqr_s": 0.15,
+      "max_s": 0.541,
+      "detected_count": 10,
+      "persistent_detected_count": 10,
+      "delta_i_min": 0.455,
+      "delta_i_max": 0.4591,
+      "persistent_delta_i_min": 0.4505,
+      "persistent_delta_i_max": 0.4526,
+      "quorum_q": 0.0
+    },
+    "live_fp_nf_tables_maintenance": {
+      "allow_signed_autoload_false": {
+        "status": 1,
+        "delta_i": 0.3006,
+        "quorum_q": 0.0
+      },
+      "allow_signed_autoload_true": {
+        "status": 0,
+        "delta_i": 0.00053,
+        "quorum_q": 1.0
+      },
+      "maintenance_enable_http": 200,
+      "maintenance_disable_http": 200,
+      "soak_seconds": 18025,
+      "soak_hours": 5.01,
+      "soak_node_hours": 25.03,
+      "soak_cycles": 17911,
+      "soak_new_alerts": 0,
+      "soak_events_dropped": 0,
+      "soak_delta_range": [
+        0.00042,
+        0.00085
+      ]
+    }
+  },
+  "per_rootkit": [
+    {
+      "name": "Diamorphine",
+      "runs": 20,
+      "tp": 20,
+      "fn": 0,
+      "recall": 100,
+      "analytical_mean_s": 2.5,
+      "analytical_p95_s": 4.75,
+      "live_latency_s": 0.43,
+      "live_median_s": 0.344,
+      "live_iqr_s": 0.066,
+      "signal": "x64_sys_call / sys_call_table + modules DKOM"
+    },
+    {
+      "name": "Reptile",
+      "runs": 20,
+      "tp": 20,
+      "fn": 0,
+      "recall": 100,
+      "analytical_mean_s": 2.5,
+      "analytical_p95_s": 4.75,
+      "live_latency_s": null,
+      "live_median_s": null,
+      "live_iqr_s": null,
+      "signal": "khook inline Prologue patch (.text/syscall) + VFS"
+    },
+    {
+      "name": "Suterusu",
+      "runs": 20,
+      "tp": 20,
+      "fn": 0,
+      "recall": 100,
+      "analytical_mean_s": 2.5,
+      "analytical_p95_s": 4.75,
+      "live_latency_s": null,
+      "live_median_s": null,
+      "live_iqr_s": null,
+      "signal": "VFS inline Prologue patch (unchanged PtrAddr)"
+    },
+    {
+      "name": "KoviD",
+      "runs": 20,
+      "tp": 20,
+      "fn": 0,
+      "recall": 100,
+      "analytical_mean_s": 2.5,
+      "analytical_p95_s": 4.75,
+      "live_latency_s": 0.355,
+      "live_median_s": 0.355,
+      "live_iqr_s": 0.15,
+      "signal": "ftrace + LSM + iterate_shared"
+    }
+  ],
+  "confusion_matrix": {
+    "tp": 80,
+    "fn": 0,
+    "tn": 40,
+    "fp": 0
+  },
+  "summary_metrics": {
+    "total_runs": 120,
+    "recall_pct": 100,
+    "precision_pct": 100,
+    "f1_pct": 100,
+    "fpr_pct": 0,
+    "analytical_mean_latency_s": 2.5,
+    "analytical_p95_latency_s": 4.75,
+    "live_diamorphine_latency_s": 0.43,
+    "live_diamorphine_10trials_median_s": 0.344,
+    "live_diamorphine_10trials_iqr_s": 0.066
+  },
+  "overhead_by_period": [
+    {
+      "period_s": 1,
+      "cpu_pct": 1.65,
+      "ram_mb": 77.1,
+      "net_kbps": 9.52,
+      "syscall_median_us": 3.61,
+      "syscall_q1_us": 3.55,
+      "syscall_q3_us": 3.7,
+      "syscall_iqr_us": 0.14
+    },
+    {
+      "period_s": 5,
+      "cpu_pct": 0.38,
+      "ram_mb": 70.2,
+      "net_kbps": 2.98,
+      "syscall_median_us": 3.62,
+      "syscall_q1_us": 3.53,
+      "syscall_q3_us": 3.68,
+      "syscall_iqr_us": 0.14
+    },
+    {
+      "period_s": 10,
+      "cpu_pct": 0.25,
+      "ram_mb": 62.6,
+      "net_kbps": 2.15,
+      "syscall_median_us": 3.5,
+      "syscall_q1_us": 3.5,
+      "syscall_q3_us": 3.71,
+      "syscall_iqr_us": 0.21
+    },
+    {
+      "period_s": 30,
+      "cpu_pct": 0.13,
+      "ram_mb": 59.4,
+      "net_kbps": 1.24,
+      "syscall_median_us": 3.6,
+      "syscall_q1_us": 3.58,
+      "syscall_q3_us": 3.68,
+      "syscall_iqr_us": 0.1
+    }
+  ],
+  "scaling": [
+    {
+      "nodes": 3,
+      "cycle_ms_go": 0.0026
+    },
+    {
+      "nodes": 6,
+      "cycle_ms_go": 0.012
+    },
+    {
+      "nodes": 12,
+      "cycle_ms_go": 0.0509
+    },
+    {
+      "nodes": 24,
+      "cycle_ms_go": 0.2126
+    },
+    {
+      "nodes": 36,
+      "cycle_ms_go": 0.4943
+    },
+    {
+      "nodes": 50,
+      "cycle_ms_go": 0.9485
+    }
+  ],
+  "fingerprint_benchmark": {
+    "events": 416,
+    "ns_per_op": 233887.0,
+    "ms_per_op": 0.2339
+  },
+  "tools_comparison": [
+    {
+      "tool": "kintegrity (розроблений)",
+      "detection_model": "eBPF CO-RE + BLAKE3 міжвузловий кворум",
+      "planes_covered": 5,
+      "planes_label": "5/5 (.text/x64_sys_call, sys_call/IDT/modules, ftrace/kprobe, VFS, LSM)",
+      "dkom_detection": "Так (module_load/free + sysfs)",
+      "kaslr_resilient": true,
+      "cross_node": true,
+      "live_eval": "Стенд: 10/10 Diamorphine (0,344 с), 10/10 KoviD (0,355 с), абляція B (5,92 с), 5,0 год (25,0 вузло-год) (0 FP); 120 Go-сценаріїв"
+    },
+    {
+      "tool": "LKRG (Openwall)",
+      "detection_model": "Ядерний модуль LKM (pCFI / цілісність структур)",
+      "planes_covered": 3,
+      "planes_label": "3/5 (.text, sys_call/IDT/modules; обмежено ftrace/VFS)",
+      "dkom_detection": "Частково (локальний аналіз без міжвузлової звірки)",
+      "kaslr_resilient": true,
+      "cross_node": false,
+      "live_eval": "За документацією (вразливий до компрометації Ring 0 того ж вузла)"
+    },
+    {
+      "tool": "Aqua Tracee",
+      "detection_model": "eBPF поведінкові сигнатури та sys_enter/exit",
+      "planes_covered": 2,
+      "planes_label": "2/5 (події sys_bpf/module_load, локальні сигнатури хуків)",
+      "dkom_detection": "Частково (локальні детектори без міжвузлового еталона)",
+      "kaslr_resilient": false,
+      "cross_node": false,
+      "live_eval": "Стенд (v0.24.1): виявив hidden_kernel_module, 0 hooked_syscall (x64_sys_call) і 0 на KoviD (22 ftrace-хуки)"
+    },
+    {
+      "tool": "CNCF Falco",
+      "detection_model": "eBPF / kmod потокові правила системних викликів",
+      "planes_covered": 1,
+      "planes_label": "1/5 (правила user-space за системними викликами)",
+      "dkom_detection": "Ні (сліпий до прихованого LKM після завантаження)",
+      "kaslr_resilient": false,
+      "cross_node": false,
+      "live_eval": "За документацією (виявляє лише сам факт insmod до приховування)"
+    },
+    {
+      "tool": "chkrootkit 0.58b-1",
+      "detection_model": "User-space сигнатурний сканер (/proc, виконувані файли)",
+      "planes_covered": 0,
+      "planes_label": "0/5 (не інспектує структури ядра)",
+      "dkom_detection": "Ні (0 % на живому стенді)",
+      "kaslr_resilient": false,
+      "cross_node": false,
+      "live_eval": "0 % на живому стенді (not found для Diamorphine + хибні спрацювання на twisted/.gitignore)"
+    }
+  ],
+  "detection_log": [
+    "# kubectl -n kintegrity-system logs deploy/kintegrity-verifier",
+    "{\"timestamp\":\"2026-11-30T15:01:31.338229413Z\",\"severity\":\"CRITICAL\",\"component\":\"kintegrity-verifier\",\"node\":\"worker-03\",\"cohort\":\"cohort-68eaadd44bdc\",\"delta_i\":0.6549733519658557,\"quorum_q\":0,\"status\":\"COMPROMISED\",\"reason\":\"kernel fingerprint diverged from cohort quorum\",\"anomalous_components\":[\"modules_list[diamorphine]: DKOM hidden module load absent from active module list\"]}",
+    "# kubectl describe node worker-03 (Events)",
+    "Events:",
+    "  Type     Reason                    Age                    From                 Message",
+    "  ----     ------                    ----                   ----                 -------",
+    "  Normal   Starting                  4m7s                   kube-proxy           ",
+    "  Normal   CertificateExpirationOK   4m11s                  k3s-cert-monitor     Node and Certificate Authority certificates managed by k3s are OK",
+    "  Normal   Starting                  4m11s                  kubelet              Starting kubelet.",
+    "  Warning  InvalidDiskCapacity       4m11s                  kubelet              invalid capacity 0 on image filesystem",
+    "  Normal   NodeHasSufficientMemory   4m11s (x2 over 4m11s)  kubelet              Node worker-03 status is now: NodeHasSufficientMemory",
+    "  Normal   NodeHasNoDiskPressure     4m11s (x2 over 4m11s)  kubelet              Node worker-03 status is now: NodeHasNoDiskPressure",
+    "  Normal   NodeHasSufficientPID      4m11s (x2 over 4m11s)  kubelet              Node worker-03 status is now: NodeHasSufficientPID",
+    "  Normal   NodeAllocatableEnforced   4m11s                  kubelet              Updated Node Allocatable limit across pods",
+    "  Warning  Rebooted                  4m7s                   kubelet              Node worker-03 has been rebooted, boot id: 826a9ba0-1ae4-4e00-bbec-55c500d9e33c",
+    "  Normal   RegisteredNode            4m                     node-controller      Node worker-03 event: Registered Node worker-03 in Controller",
+    "  Warning  KernelIntegrityViolation  26s                    kintegrity-verifier  [CRITICAL] cohort=cohort-68eaadd44bdc delta=0.6550 q=0.00: kernel fingerprint diverged from cohort quorum"
+  ],
+  "go_benchmark_measured": true
+}

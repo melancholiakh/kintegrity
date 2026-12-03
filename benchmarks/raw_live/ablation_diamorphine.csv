@@ -1,0 +1,5 @@
+mode,preloaded,disable_async_trigger,eval_mode,node,status,delta_i,quorum_q,anomalous_components,latency_s,notes
+A_local_only_preloaded,true,false,local-only,worker-03,0,0.000000,0.00,"",NA,local-only blind to preloaded hidden LKM and x64_sys_call inline patch (FN)
+B_quorum_only_preloaded,true,true,quorum-only,worker-03,1,0.350303,0.00,"digest_mismatch[HText]: static digest diverged from cohort majority",5.920,inter-node quorum detects x64_sys_call HText mismatch without async trigger
+A2_local_only_live,false,false,local-only,worker-03,1,0.150000,0.00,"modules_list[diamorphine]: DKOM hidden module load absent from active module list",0.345,local-only catches live module_load DKOM only (ThetaDelta=0.15) but not x64_sys_call
+C_full_live,false,false,full,worker-03,1,0.657384,0.00,"modules_list[diamorphine]: DKOM hidden module load absent from active module list",0.337,full mode catches both HText (x64_sys_call) and DTables (DKOM) sub-second

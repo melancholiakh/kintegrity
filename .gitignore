@@ -1,0 +1,13 @@
+# Compiled Go & eBPF build artifacts
+bin/
+bpf/*.o
+bpf/vmlinux.h
+
+# Python cache
+__pycache__/
+*.pyc
+
+# OS / temp
+.DS_Store
+Thumbs.db
+*.tmp

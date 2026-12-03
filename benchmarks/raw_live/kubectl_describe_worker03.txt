@@ -1,0 +1,91 @@
+Name:               worker-03
+Roles:              <none>
+Labels:             beta.kubernetes.io/arch=amd64
+                    beta.kubernetes.io/instance-type=k3s
+                    beta.kubernetes.io/os=linux
+                    kubernetes.io/arch=amd64
+                    kubernetes.io/hostname=worker-03
+                    kubernetes.io/os=linux
+                    node.kubernetes.io/instance-type=k3s
+Annotations:        alpha.kubernetes.io/provided-node-ip: 192.168.56.13
+                    flannel.alpha.coreos.com/backend-data: {"VNI":1,"VtepMAC":"62:ca:53:90:03:e7"}
+                    flannel.alpha.coreos.com/backend-type: vxlan
+                    flannel.alpha.coreos.com/kube-subnet-manager: true
+                    flannel.alpha.coreos.com/public-ip: 192.168.56.13
+                    k3s.io/hostname: worker-03
+                    k3s.io/internal-ip: 192.168.56.13
+                    k3s.io/node-args:
+                      ["agent","--server","https://192.168.56.10:6443","--token","********","--node-ip","192.168.56.13","--flannel-iface","enp0s3"]
+                    k3s.io/node-config-hash: N53SJ3KHAPMIHA53TLUKJZS5TW3JWME64PW6R5E2E4D532B523IA====
+                    k3s.io/node-env: {}
+                    node.alpha.kubernetes.io/ttl: 0
+                    volumes.kubernetes.io/controller-managed-attach-detach: true
+CreationTimestamp:  Tue, 17 Nov 2026 16:24:27 +0000
+Taints:             <none>
+Unschedulable:      false
+Lease:
+  HolderIdentity:  worker-03
+  AcquireTime:     <unset>
+  RenewTime:       Mon, 30 Nov 2026 15:01:56 +0000
+Conditions:
+  Type             Status  LastHeartbeatTime                 LastTransitionTime                Reason                       Message
+  ----             ------  -----------------                 ------------------                ------                       -------
+  MemoryPressure   False   Mon, 30 Nov 2026 14:59:23 +0000   Tue, 17 Nov 2026 16:57:04 +0000   KubeletHasSufficientMemory   kubelet has sufficient memory available
+  DiskPressure     False   Mon, 30 Nov 2026 14:59:23 +0000   Tue, 17 Nov 2026 16:57:04 +0000   KubeletHasNoDiskPressure     kubelet has no disk pressure
+  PIDPressure      False   Mon, 30 Nov 2026 14:59:23 +0000   Tue, 17 Nov 2026 16:57:04 +0000   KubeletHasSufficientPID      kubelet has sufficient PID available
+  Ready            True    Mon, 30 Nov 2026 14:59:23 +0000   Tue, 17 Nov 2026 16:57:04 +0000   KubeletReady                 kubelet is posting ready status
+Addresses:
+  InternalIP:  192.168.56.13
+  Hostname:    worker-03
+Capacity:
+  cpu:                1
+  ephemeral-storage:  25623780Ki
+  hugepages-2Mi:      0
+  memory:             1499188Ki
+  pods:               110
+Allocatable:
+  cpu:                1
+  ephemeral-storage:  24926813165
+  hugepages-2Mi:      0
+  memory:             1499188Ki
+  pods:               110
+System Info:
+  Machine ID:                 28796000b0b140e1b0310e35c9dd84fe
+  System UUID:                d54193e9-6ecd-7c42-b536-b122323df145
+  Boot ID:                    826a9ba0-1ae4-4e00-bbec-55c500d9e33c
+  Kernel Version:             6.8.0-149-generic
+  OS Image:                   Ubuntu 24.04 LTS
+  Operating System:           linux
+  Architecture:               amd64
+  Container Runtime Version:  containerd://2.1.5-k3s1.32
+  Kubelet Version:            v1.31.14+k3s1
+  Kube-Proxy Version:         v1.31.14+k3s1
+PodCIDR:                      10.42.3.0/24
+PodCIDRs:                     10.42.3.0/24
+ProviderID:                   k3s://worker-03
+Non-terminated Pods:          (1 in total)
+  Namespace                   Name                                CPU Requests  CPU Limits  Memory Requests  Memory Limits  Age
+  ---------                   ----                                ------------  ----------  ---------------  -------------  ---
+  kintegrity-system           kintegrity-agent-worker-03-dsl4n    25m (2%)      100m (10%)  64Mi (4%)        128Mi (8%)     2m
+Allocated resources:
+  (Total limits may be over 100 percent, i.e., overcommitted.)
+  Resource           Requests   Limits
+  --------           --------   ------
+  cpu                25m (2%)   100m (10%)
+  memory             64Mi (4%)  128Mi (8%)
+  ephemeral-storage  0 (0%)     0 (0%)
+  hugepages-2Mi      0 (0%)     0 (0%)
+Events:
+  Type     Reason                    Age                    From                 Message
+  ----     ------                    ----                   ----                 -------
+  Normal   Starting                  4m7s                   kube-proxy           
+  Normal   CertificateExpirationOK   4m11s                  k3s-cert-monitor     Node and Certificate Authority certificates managed by k3s are OK
+  Normal   Starting                  4m11s                  kubelet              Starting kubelet.
+  Warning  InvalidDiskCapacity       4m11s                  kubelet              invalid capacity 0 on image filesystem
+  Normal   NodeHasSufficientMemory   4m11s (x2 over 4m11s)  kubelet              Node worker-03 status is now: NodeHasSufficientMemory
+  Normal   NodeHasNoDiskPressure     4m11s (x2 over 4m11s)  kubelet              Node worker-03 status is now: NodeHasNoDiskPressure
+  Normal   NodeHasSufficientPID      4m11s (x2 over 4m11s)  kubelet              Node worker-03 status is now: NodeHasSufficientPID
+  Normal   NodeAllocatableEnforced   4m11s                  kubelet              Updated Node Allocatable limit across pods
+  Warning  Rebooted                  4m7s                   kubelet              Node worker-03 has been rebooted, boot id: 826a9ba0-1ae4-4e00-bbec-55c500d9e33c
+  Normal   RegisteredNode            4m                     node-controller      Node worker-03 event: Registered Node worker-03 in Controller
+  Warning  KernelIntegrityViolation  26s                    kintegrity-verifier  [CRITICAL] cohort=cohort-68eaadd44bdc delta=0.6550 q=0.00: kernel fingerprint diverged from cohort quorum

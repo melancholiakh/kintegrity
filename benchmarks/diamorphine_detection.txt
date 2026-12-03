@@ -1,0 +1,17 @@
+# kubectl -n kintegrity-system logs deploy/kintegrity-verifier
+{"timestamp":"2026-11-30T15:01:31.338229413Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-03","cohort":"cohort-68eaadd44bdc","delta_i":0.6549733519658557,"quorum_q":0,"status":"COMPROMISED","reason":"kernel fingerprint diverged from cohort quorum","anomalous_components":["modules_list[diamorphine]: DKOM hidden module load absent from active module list"]}
+# kubectl describe node worker-03 (Events)
+Events:
+  Type     Reason                    Age                    From                 Message
+  ----     ------                    ----                   ----                 -------
+  Normal   Starting                  4m7s                   kube-proxy           
+  Normal   CertificateExpirationOK   4m11s                  k3s-cert-monitor     Node and Certificate Authority certificates managed by k3s are OK
+  Normal   Starting                  4m11s                  kubelet              Starting kubelet.
+  Warning  InvalidDiskCapacity       4m11s                  kubelet              invalid capacity 0 on image filesystem
+  Normal   NodeHasSufficientMemory   4m11s (x2 over 4m11s)  kubelet              Node worker-03 status is now: NodeHasSufficientMemory
+  Normal   NodeHasNoDiskPressure     4m11s (x2 over 4m11s)  kubelet              Node worker-03 status is now: NodeHasNoDiskPressure
+  Normal   NodeHasSufficientPID      4m11s (x2 over 4m11s)  kubelet              Node worker-03 status is now: NodeHasSufficientPID
+  Normal   NodeAllocatableEnforced   4m11s                  kubelet              Updated Node Allocatable limit across pods
+  Warning  Rebooted                  4m7s                   kubelet              Node worker-03 has been rebooted, boot id: 826a9ba0-1ae4-4e00-bbec-55c500d9e33c
+  Normal   RegisteredNode            4m                     node-controller      Node worker-03 event: Registered Node worker-03 in Controller
+  Warning  KernelIntegrityViolation  26s                    kintegrity-verifier  [CRITICAL] cohort=cohort-68eaadd44bdc delta=0.6550 q=0.00: kernel fingerprint diverged from cohort quorum

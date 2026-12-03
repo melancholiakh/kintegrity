@@ -1,0 +1,14 @@
+# kubectl -n kintegrity-system logs deploy/kintegrity-verifier
+{"timestamp":"2026-11-25T11:38:41.112577074Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-03","cohort":"cohort-68eaadd44bdc","delta_i":0.6524560270155196,"quorum_q":0,"status":"COMPROMISED","reason":"kernel fingerprint diverged from cohort quorum","anomalous_components":["modules_list[diamorphine]: DKOM hidden module load absent from active module list"]}
+# kubectl describe node worker-03 (Events)
+Events:
+  Type     Reason                    Age                    From                 Message
+  ----     ------                    ----                   ----                 -------
+  Normal   NodeAllocatableEnforced   2m55s                  kubelet              Updated Node Allocatable limit across pods
+  Warning  Rebooted                  2m55s (x2 over 2m55s)  kubelet              Node worker-03 has been rebooted, boot id: e3e1661f-14ed-49fc-8537-d759e3f3927e
+  Normal   NodeHasSufficientMemory   2m55s (x3 over 2m55s)  kubelet              Node worker-03 status is now: NodeHasSufficientMemory
+  Normal   NodeHasNoDiskPressure     2m55s (x3 over 2m55s)  kubelet              Node worker-03 status is now: NodeHasNoDiskPressure
+  Normal   NodeHasSufficientPID      2m55s (x3 over 2m55s)  kubelet              Node worker-03 status is now: NodeHasSufficientPID
+  Normal   NodeNotReady              2m55s                  kubelet              Node worker-03 status is now: NodeNotReady
+  Normal   NodeReady                 2m55s                  kubelet              Node worker-03 status is now: NodeReady
+  Warning  KernelIntegrityViolation  49s                    kintegrity-verifier  [CRITICAL] cohort=cohort-68eaadd44bdc delta=0.6525 q=0.00: kernel fingerprint diverged from cohort quorum

@@ -1,0 +1,665 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Reproducible orchestration script for SPEC 2 live VirtualBox + k3s experiments.
+# Supports running all stages or a specific stage:
+#   ./run_live_experiments.sh [all|ablation|diamorphine10|watchdog10|tracee_kovid|fp_maintenance]
+
+STAGE="${1:-all}"
+SOAK_SECONDS="${SOAK_SECONDS:-18000}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RAW_DIR="$SCRIPT_DIR/raw_live"
+mkdir -p "$RAW_DIR"
+
+CP_IP="${CP_IP:-192.168.56.10}"
+W1_IP="${W1_IP:-192.168.56.11}"
+W2_IP="${W2_IP:-192.168.56.12}"
+W3_IP="${W3_IP:-192.168.56.13}"
+W4_IP="${W4_IP:-192.168.56.14}"
+W5_IP="${W5_IP:-192.168.56.15}"
+SSH_USER="${SSH_USER:-vboxuser}"
+SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519_kintegrity}"
+SSH_OPTS=(-i "$SSH_KEY" -o StrictHostKeyChecking=no -o ConnectTimeout=5 -o BatchMode=yes)
+
+if command -v python3 >/dev/null 2>&1 && python3 -c "import sys" >/dev/null 2>&1; then
+  PY_BIN="python3"
+elif command -v python >/dev/null 2>&1; then
+  PY_BIN="python"
+else
+  echo "ERROR: python3/python not found" >&2
+  exit 1
+fi
+
+if command -v VBoxManage >/dev/null 2>&1; then
+  VBOX="VBoxManage"
+elif [ -x "/c/Program Files/Oracle/VirtualBox/VBoxManage.exe" ]; then
+  VBOX="/c/Program Files/Oracle/VirtualBox/VBoxManage.exe"
+elif [ -x "/mnt/c/Program Files/Oracle/VirtualBox/VBoxManage.exe" ]; then
+  VBOX="/mnt/c/Program Files/Oracle/VirtualBox/VBoxManage.exe"
+else
+  echo "ERROR: VBoxManage not found" >&2
+  exit 1
+fi
+
+ssh_cp() { ssh "${SSH_OPTS[@]}" "${SSH_USER}@${CP_IP}" "$@"; }
+ssh_w2() { ssh "${SSH_OPTS[@]}" "${SSH_USER}@${W2_IP}" "$@"; }
+ssh_w3() { ssh "${SSH_OPTS[@]}" "${SSH_USER}@${W3_IP}" "$@"; }
+ssh_w4() { ssh "${SSH_OPTS[@]}" "${SSH_USER}@${W4_IP}" "$@"; }
+
+wait_ssh() {
+  local ip="$1"
+  for _ in $(seq 1 40); do
+    if ssh "${SSH_OPTS[@]}" "${SSH_USER}@${ip}" "true" 2>/dev/null; then
+      return 0
+    fi
+    sleep 2
+  done
+  echo "ERROR: SSH timeout waiting for $ip" >&2
+  return 1
+}
+
+ensure_w3_isolated() {
+  "$VBOX" controlvm worker-03 setlinkstate2 off >/dev/null 2>&1 || true
+}
+
+ensure_cp_time_server() {
+  ssh_cp 'if ! pgrep -f "[/]tmp/ts_srv.py" >/dev/null 2>&1; then cat > /tmp/ts_srv.py <<"PY"
+import http.server, time
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200); self.end_headers()
+        self.wfile.write(f"{time.time():.6f}".encode())
+    def log_message(self, *a): pass
+http.server.ThreadingHTTPServer(("192.168.56.10", 19999), H).serve_forever()
+PY
+setsid -f python3 /tmp/ts_srv.py </dev/null >/dev/null 2>&1; sleep 0.5; fi'
+}
+
+sync_vm_clock_to_cp() {
+  local target_ip="$1"
+  ensure_cp_time_server
+  ssh "${SSH_OPTS[@]}" "${SSH_USER}@${target_ip}" "python3 -c 'import subprocess,urllib.request; t=urllib.request.urlopen(\"http://${CP_IP}:19999\").read().decode(); subprocess.check_call([\"sudo\",\"date\",\"-u\",\"-s\",f\"@{t}\"], stdout=subprocess.DEVNULL)'"
+}
+
+stage_w3_artifacts() {
+  scp "${SSH_OPTS[@]}" "${SSH_USER}@${CP_IP}:/tmp/artifacts/kintegrity-v1.1.0.tar" "${SSH_USER}@${W3_IP}:/tmp/kintegrity-v1.1.0.tar" >/dev/null
+  if ssh_cp "test -f /tmp/artifacts/diamorphine.ko"; then
+    scp "${SSH_OPTS[@]}" "${SSH_USER}@${CP_IP}:/tmp/artifacts/diamorphine.ko" "${SSH_USER}@${W3_IP}:/tmp/diamorphine.ko" >/dev/null
+  fi
+  scp "${SSH_OPTS[@]}" "${SSH_USER}@${CP_IP}:/tmp/artifacts/kovid.ko" "${SSH_USER}@${W3_IP}:/tmp/kovid.ko" >/dev/null
+  ssh_w3 "sudo k3s ctr -n k8s.io images import /tmp/kintegrity-v1.1.0.tar >/dev/null"
+}
+
+rollback_worker03() {
+  echo "[rollback] Restoring worker-03 to snapshot k8s-ready (NAT isolated)..."
+  "$VBOX" controlvm worker-03 poweroff >/dev/null 2>&1 || true
+  for _ in $(seq 1 15); do
+    if "$VBOX" showvminfo worker-03 --machinereadable | grep -q 'VMState="poweroff"'; then
+      break
+    fi
+    sleep 1
+  done
+  "$VBOX" snapshot worker-03 restore k8s-ready >/dev/null
+  "$VBOX" startvm worker-03 --type headless >/dev/null
+  ensure_w3_isolated
+  wait_ssh "$W3_IP"
+  sync_vm_clock_to_cp "$W3_IP"
+  stage_w3_artifacts
+  ssh_cp "sudo kubectl -n kintegrity-system patch ds kintegrity-agent-worker-03 --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/nodeSelector/kubernetes.io~1hostname\",\"value\":\"worker-03\"}]' >/dev/null 2>&1 || true"
+  ssh_cp "sudo kubectl -n kintegrity-system delete pod -l app=kintegrity-agent-worker-03 --force --grace-period=0 >/dev/null 2>&1 || true"
+  for _ in $(seq 1 30); do
+    if ssh_cp "sudo kubectl get node worker-03 -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}'" | grep -qx "True"; then
+      break
+    fi
+    sleep 2
+  done
+}
+
+set_verifier_args() {
+  local args_json="$1"
+  ssh_cp "sudo kubectl -n kintegrity-system patch deploy kintegrity-verifier --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/args\",\"value\":${args_json}}]' >/dev/null && sudo kubectl -n kintegrity-system rollout status deploy/kintegrity-verifier --timeout=90s >/dev/null"
+}
+
+set_agent_args() {
+  local node="$1"
+  local args_json="$2"
+  ssh_cp "sudo kubectl -n kintegrity-system patch ds kintegrity-agent-${node} --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/args\",\"value\":${args_json}}]' >/dev/null && sudo kubectl -n kintegrity-system rollout status ds/kintegrity-agent-${node} --timeout=90s >/dev/null"
+}
+
+pause_agent_w3() {
+  ssh_cp "sudo kubectl -n kintegrity-system patch ds kintegrity-agent-worker-03 --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/nodeSelector/kubernetes.io~1hostname\",\"value\":\"none-paused\"}]' >/dev/null"
+  for _ in $(seq 1 20); do
+    if [ "$(ssh_cp "sudo kubectl -n kintegrity-system get pods -l app=kintegrity-agent-worker-03 --no-headers 2>/dev/null | wc -l")" -eq 0 ]; then
+      return 0
+    fi
+    sleep 1
+  done
+}
+
+resume_agent_w3() {
+  ssh_cp "sudo kubectl -n kintegrity-system patch ds kintegrity-agent-worker-03 --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/template/spec/nodeSelector/kubernetes.io~1hostname\",\"value\":\"worker-03\"}]' >/dev/null && sudo kubectl -n kintegrity-system rollout status ds/kintegrity-agent-worker-03 --timeout=90s >/dev/null"
+}
+
+fetch_status_json() {
+  ssh_cp "sudo kubectl -n kintegrity-system port-forward deploy/kintegrity-verifier 19091:9091 >/dev/null 2>&1 & PF=\$!; sleep 1.5; curl -s http://127.0.0.1:19091/api/v1/status; kill \$PF 2>/dev/null || true"
+}
+
+fetch_metrics_txt() {
+  ssh_cp "sudo kubectl -n kintegrity-system port-forward deploy/kintegrity-verifier 19090:9090 >/dev/null 2>&1 & PF=\$!; sleep 1.5; curl -s http://127.0.0.1:19090/metrics; kill \$PF 2>/dev/null || true"
+}
+
+wait_clean_cluster() {
+  for _ in $(seq 1 24); do
+    local st
+    st="$(fetch_status_json)"
+    if "$PY_BIN" - "$st" <<'PY'
+import json, sys
+raw = sys.argv[1].strip()
+if not raw:
+    sys.exit(1)
+data = json.loads(raw)
+for _, nodes in data.items():
+    if len(nodes) == 5 and all(
+        n["Status"] == 0 and n["MedianDeviation"] < 0.01 and (n["QuorumRatio"] >= 0.75 or "local-only mode" in n.get("Reason", ""))
+        for n in nodes
+    ):
+        sys.exit(0)
+sys.exit(1)
+PY
+    then
+      return 0
+    fi
+    sleep 3
+  done
+  echo "ERROR: cluster did not converge to 5 clean nodes" >&2
+  return 1
+}
+
+wait_w3_reported() {
+  for _ in $(seq 1 20); do
+    local st
+    st="$(fetch_status_json)"
+    if "$PY_BIN" - "$st" <<'PY'
+import json, sys
+raw = sys.argv[1].strip()
+if not raw:
+    sys.exit(1)
+data = json.loads(raw)
+for _, nodes in data.items():
+    for n in nodes:
+        if n["NodeName"] == "worker-03" and n.get("IntegrityValid"):
+            sys.exit(0)
+sys.exit(1)
+PY
+    then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+parse_w3_status_csv_fields() {
+  local st="$1"
+  "$PY_BIN" - "$st" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+for _, nodes in data.items():
+    for n in nodes:
+        if n["NodeName"] == "worker-03":
+            anom = ";".join(n.get("AnomalousComponents") or [])
+            print(f'{n["Status"]},{n["MedianDeviation"]:.6f},{n["QuorumRatio"]:.2f},"{anom}"')
+            sys.exit(0)
+print("missing,-1,-1,\"\"")
+PY
+}
+
+run_ablation() {
+  echo "=== [1/5] Ablation Study (Modes A, B, A2, C) ==="
+  local out="$RAW_DIR/ablation_diamorphine.csv"
+  echo "mode,preloaded,disable_async_trigger,eval_mode,node,status,delta_i,quorum_q,anomalous_components,latency_s,notes" > "$out"
+
+  for n in worker-01 worker-02 worker-04 worker-05; do
+    set_agent_args "$n" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true"]'
+  done
+
+  # --- Mode A: local-only, pre-loaded LKM ---
+  rollback_worker03
+  pause_agent_w3
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=local-only"]'
+  ssh_w3 "sudo insmod /tmp/diamorphine.ko"
+  set_agent_args "worker-03" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true"]'
+  resume_agent_w3
+  wait_w3_reported
+  sleep 6
+  local stA fieldsA
+  stA="$(fetch_status_json)"
+  fieldsA="$(parse_w3_status_csv_fields "$stA")"
+  echo "A_local_only_preloaded,true,false,local-only,worker-03,${fieldsA},NA,local-only blind to preloaded hidden LKM and x64_sys_call inline patch (FN)" >> "$out"
+
+  # --- Mode B: quorum-only, pre-loaded LKM + --disable-async-trigger ---
+  rollback_worker03
+  pause_agent_w3
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=quorum-only"]'
+  ssh_w3 "sudo insmod /tmp/diamorphine.ko"
+  set_agent_args "worker-03" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true","--disable-async-trigger=true"]'
+  resume_agent_w3
+  wait_w3_reported
+  sleep 6
+  local agent_start_line t0B stB fieldsB alertB latB
+  agent_start_line="$(ssh_cp "sudo kubectl -n kintegrity-system logs ds/kintegrity-agent-worker-03 | grep 'kintegrity-agent started' | tail -n1 || true")"
+  t0B="$("$PY_BIN" - "$agent_start_line" <<'PY'
+import datetime as dt, re, sys
+m = re.search(r'(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})', sys.argv[1])
+if m:
+    d = dt.datetime.strptime(m.group(1), "%Y/%m/%d %H:%M:%S").replace(tzinfo=dt.timezone.utc)
+    print(d.strftime("%Y-%m-%dT%H:%M:%S.000Z"))
+else:
+    print("")
+PY
+)"
+  stB="$(fetch_status_json)"
+  fieldsB="$(parse_w3_status_csv_fields "$stB")"
+  alertB="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | grep '\"node\":\"worker-03\"' | grep '\"COMPROMISED\"' | head -n1 || true")"
+  latB="$("$PY_BIN" - "$t0B" "$alertB" <<'PY'
+import datetime as dt, json, sys
+def parse_ts(s):
+    s = s.strip().rstrip("Z")
+    if "." in s:
+        a, b = s.split(".", 1)
+        s = f"{a}.{b[:6]}"
+    return dt.datetime.fromisoformat(s).replace(tzinfo=dt.timezone.utc)
+if not sys.argv[2].strip():
+    print("NA")
+else:
+    a = json.loads(sys.argv[2])
+    print(f'{(parse_ts(a["timestamp"]) - parse_ts(sys.argv[1])).total_seconds():.3f}')
+PY
+)"
+  echo "B_quorum_only_preloaded,true,true,quorum-only,worker-03,${fieldsB},${latB},inter-node quorum detects x64_sys_call HText mismatch without async trigger" >> "$out"
+
+  # --- Mode A2: local-only, live injection ---
+  rollback_worker03
+  set_agent_args "worker-03" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true"]'
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=local-only"]'
+  wait_clean_cluster
+  local sinceA2 t0A2 alertA2 latA2 stA2 fieldsA2
+  sinceA2="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | wc -l")"
+  t0A2="$(ssh_w3 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ; sudo insmod /tmp/diamorphine.ko' | head -n1)"
+  alertA2=""
+  for _ in $(seq 1 10); do
+    alertA2="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | tail -n +$((sinceA2+1)) | grep '\"node\":\"worker-03\"' | grep '\"COMPROMISED\"' | head -n1 || true")"
+    if [ -n "$alertA2" ]; then break; fi
+    sleep 1
+  done
+  stA2="$(fetch_status_json)"
+  fieldsA2="$(parse_w3_status_csv_fields "$stA2")"
+  latA2="$("$PY_BIN" - "$t0A2" "$alertA2" <<'PY'
+import datetime as dt, json, sys
+def parse_ts(s):
+    s = s.strip().rstrip("Z")
+    if "." in s:
+        a, b = s.split(".", 1)
+        s = f"{a}.{b[:6]}"
+    return dt.datetime.fromisoformat(s).replace(tzinfo=dt.timezone.utc)
+a = json.loads(sys.argv[2])
+print(f'{(parse_ts(a["timestamp"]) - parse_ts(sys.argv[1])).total_seconds():.3f}')
+PY
+)"
+  echo "A2_local_only_live,false,false,local-only,worker-03,${fieldsA2},${latA2},local-only catches live module_load DKOM only (ThetaDelta=0.15) but not x64_sys_call" >> "$out"
+
+  # --- Mode C: full, live injection ---
+  rollback_worker03
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=full"]'
+  wait_clean_cluster
+  local sinceC t0C alertC latC stC fieldsC
+  sinceC="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | wc -l")"
+  t0C="$(ssh_w3 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ; sudo insmod /tmp/diamorphine.ko' | head -n1)"
+  alertC=""
+  for _ in $(seq 1 10); do
+    alertC="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | tail -n +$((sinceC+1)) | grep '\"node\":\"worker-03\"' | grep '\"COMPROMISED\"' | head -n1 || true")"
+    if [ -n "$alertC" ]; then break; fi
+    sleep 1
+  done
+  stC="$(fetch_status_json)"
+  fieldsC="$(parse_w3_status_csv_fields "$stC")"
+  latC="$("$PY_BIN" - "$t0C" "$alertC" <<'PY'
+import datetime as dt, json, sys
+def parse_ts(s):
+    s = s.strip().rstrip("Z")
+    if "." in s:
+        a, b = s.split(".", 1)
+        s = f"{a}.{b[:6]}"
+    return dt.datetime.fromisoformat(s).replace(tzinfo=dt.timezone.utc)
+a = json.loads(sys.argv[2])
+print(f'{(parse_ts(a["timestamp"]) - parse_ts(sys.argv[1])).total_seconds():.3f}')
+PY
+)"
+  echo "C_full_live,false,false,full,worker-03,${fieldsC},${latC},full mode catches both HText (x64_sys_call) and DTables (DKOM) sub-second" >> "$out"
+}
+
+run_diamorphine_10trials() {
+  echo "=== [2/5] Diamorphine 10-Trial Repeatability ==="
+  local out="$RAW_DIR/diamorphine_10trials.csv"
+  echo "trial,inject_utc,alert_utc,latency_s,delta_i,quorum_q" > "$out"
+
+  for n in worker-01 worker-02 worker-04 worker-05; do
+    set_agent_args "$n" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true"]'
+  done
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=full"]'
+  for trial in $(seq 1 10); do
+    rollback_worker03
+    if [ "$trial" -eq 1 ]; then
+      set_agent_args "worker-03" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true"]'
+    fi
+    wait_clean_cluster
+    local since_lines inj_utc alert_json
+    since_lines="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | wc -l")"
+    inj_utc="$(ssh_w3 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ; sudo insmod /tmp/diamorphine.ko' | head -n1)"
+    alert_json=""
+    for _ in $(seq 1 10); do
+      alert_json="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | tail -n +$((since_lines+1)) | grep '\"node\":\"worker-03\"' | grep '\"COMPROMISED\"' | head -n1 || true")"
+      if [ -n "$alert_json" ]; then break; fi
+      sleep 1
+    done
+    "$PY_BIN" - "$trial" "$inj_utc" "$alert_json" >> "$out" <<'PY'
+import datetime as dt, json, sys
+def parse_ts(s):
+    s = s.strip().rstrip("Z")
+    if "." in s:
+        a, b = s.split(".", 1)
+        s = f"{a}.{b[:6]}"
+    return dt.datetime.fromisoformat(s).replace(tzinfo=dt.timezone.utc)
+trial, inj_s, raw = sys.argv[1], sys.argv[2], sys.argv[3]
+obj = json.loads(raw)
+lat = (parse_ts(obj["timestamp"]) - parse_ts(inj_s)).total_seconds()
+print(f'{trial},{inj_s},{obj["timestamp"]},{lat:.3f},{obj["delta_i"]:.4f},{obj["quorum_q"]:.2f}')
+PY
+    echo "  trial $trial/10 recorded"
+  done
+}
+
+run_watchdog_10trials() {
+  echo "=== [3/5] Watchdog SIGSTOP/SIGCONT 10-Trial Repeatability (worker-02) ==="
+  local out="$RAW_DIR/watchdog_10trials.csv"
+  echo "trial,sigstop_utc,alert_utc,latency_s,reason,recovered_utc,post_sigcont_status" > "$out"
+
+  rollback_worker03
+  sync_vm_clock_to_cp "$W2_IP"
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=1s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=full"]'
+  wait_clean_cluster
+
+  for trial in $(seq 1 10); do
+    local pid stop_utc alert_json rec_utc st post_status
+    pid="$(ssh_w2 "pgrep -x kintegrity-agen | head -n1 || pgrep -f kintegrity-agent | head -n1")"
+    local since_lines
+    since_lines="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | wc -l")"
+    stop_utc="$(ssh_w2 "date -u +%Y-%m-%dT%H:%M:%S.%3NZ; sudo kill -STOP $pid" | head -n1)"
+
+    alert_json=""
+    for _ in $(seq 1 20); do
+      alert_json="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | tail -n +$((since_lines+1)) | grep '\"node\":\"worker-02\"' | grep '\"COMPROMISED\"' | head -n1 || true")"
+      if [ -n "$alert_json" ]; then
+        break
+      fi
+      sleep 1
+    done
+
+    ssh_w2 "sudo kill -CONT $pid"
+    post_status="-1"
+    for _ in $(seq 1 20); do
+      st="$(fetch_status_json)"
+      post_status="$("$PY_BIN" - "$st" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])
+for _, nodes in data.items():
+    for n in nodes:
+        if n["NodeName"] == "worker-02":
+            print(n["Status"])
+            sys.exit(0)
+print("-1")
+PY
+)"
+      if [ "$post_status" = "0" ]; then
+        rec_utc="$(ssh_cp 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ')"
+        break
+      fi
+      sleep 1
+    done
+
+    "$PY_BIN" - "$trial" "$stop_utc" "$alert_json" "${rec_utc:-NA}" "$post_status" >> "$out" <<'PY'
+import datetime as dt, json, sys
+def parse_ts(s):
+    s = s.strip().rstrip("Z")
+    if "." in s:
+        a, b = s.split(".", 1)
+        s = f"{a}.{b[:6]}"
+    return dt.datetime.fromisoformat(s).replace(tzinfo=dt.timezone.utc)
+trial, stop_s, raw, rec_s, post_st = sys.argv[1:6]
+obj = json.loads(raw)
+lat = (parse_ts(obj["timestamp"]) - parse_ts(stop_s)).total_seconds()
+reason = obj.get("reason", "").replace('"', "'")
+print(f'{trial},{stop_s},{obj["timestamp"]},{lat:.3f},"{reason}",{rec_s},{post_st}')
+PY
+    echo "  watchdog trial $trial/10 recorded"
+    sleep 2
+  done
+}
+
+run_tracee_and_kovid() {
+  echo "=== [4/5] Aqua Tracee & KoviD Live Comparison (worker-03) ==="
+  local tracee_out="$RAW_DIR/tracee_worker03.txt"
+  local kovid_out="$RAW_DIR/kovid_worker03.txt"
+
+  rollback_worker03
+  wait_clean_cluster
+
+  scp "${SSH_OPTS[@]}" "${SSH_USER}@${CP_IP}:/tmp/artifacts/tracee-x86_64.v0.24.1.tar.gz" "${SSH_USER}@${W3_IP}:/tmp/" >/dev/null
+  ssh_w3 "sudo rm -rf /opt/tracee /tmp/tracee /tmp/tracee-extract && mkdir -p /tmp/tracee-extract && tar -xzf /tmp/tracee-x86_64.v0.24.1.tar.gz -C /tmp/tracee-extract && sudo mv /tmp/tracee-extract/dist /opt/tracee && sudo mkdir -p /tmp/tracee/out && sudo chmod 777 /tmp/tracee /tmp/tracee/out"
+
+  # 1 & 2. Tracee diamorphine.ko checks (only if diamorphine.ko is staged in /tmp/artifacts)
+  if ssh_cp "test -f /tmp/artifacts/diamorphine.ko"; then
+    {
+      echo "### TRACEE LIVE INJECTION (diamorphine.ko on Linux $(ssh_w3 'uname -r')) ###"
+      echo "START_UTC=$(ssh_w3 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ')"
+    } > "$tracee_out"
+
+    ssh_w3 "sudo timeout 18s /opt/tracee/tracee-static --output json --events hidden_kernel_module,hooked_syscall,module_load,do_init_module > /tmp/tracee_live.log 2>&1 & TP=\$!; sleep 5; echo INJECT_UTC=\$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ); sudo insmod /tmp/diamorphine.ko; wait \$TP || true; cat /tmp/tracee_live.log" >> "$tracee_out"
+
+    # 2. Tracee pre-loaded diamorphine.ko
+    {
+      echo ""
+      echo "### TRACEE PRE-LOADED (diamorphine.ko already hidden before Tracee start) ###"
+      echo "START_UTC=$(ssh_w3 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ')"
+    } >> "$tracee_out"
+    ssh_w3 "sudo timeout 16s /opt/tracee/tracee-static --output json --events hidden_kernel_module,hooked_syscall,module_load,do_init_module 2>&1 || true" >> "$tracee_out"
+
+    # 3. KoviD live insmod + kintegrity + Tracee check
+    rollback_worker03
+    set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=full"]'
+    wait_clean_cluster
+
+    scp "${SSH_OPTS[@]}" "${SSH_USER}@${CP_IP}:/tmp/artifacts/tracee-x86_64.v0.24.1.tar.gz" "${SSH_USER}@${W3_IP}:/tmp/" >/dev/null
+    ssh_w3 "sudo rm -rf /opt/tracee /tmp/tracee /tmp/tracee-extract && mkdir -p /tmp/tracee-extract && tar -xzf /tmp/tracee-x86_64.v0.24.1.tar.gz -C /tmp/tracee-extract && sudo mv /tmp/tracee-extract/dist /opt/tracee && sudo mkdir -p /tmp/tracee/out && sudo chmod 777 /tmp/tracee /tmp/tracee/out"
+  else
+    set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=full"]'
+  fi
+
+  {
+    echo "### KOVID LIVE TEST ON worker-03 (Linux $(ssh_w3 'uname -r')) ###"
+    ssh_w3 "sudo timeout 18s /opt/tracee/tracee-static --output json --events hidden_kernel_module,hooked_syscall,module_load,do_init_module > /tmp/tracee_kovid.log 2>&1 & TP=\$!; sleep 5; echo INJECT_UTC=\$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ); set +e; sudo insmod /tmp/kovid.ko; echo INSMOD_RC=\$?; set -e; echo LSMOD_KOVID=\$(lsmod | grep -c kovid || true); echo TAINTED=\$(cat /proc/sys/kernel/tainted); wait \$TP || true"
+    sleep 12
+    echo "=== KINTEGRITY VERIFIER ALERTS ==="
+    ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | grep '\"node\":\"worker-03\"' | tail -n 10"
+    echo "=== KINTEGRITY STATUS ==="
+    fetch_status_json
+    echo ""
+    echo "=== KINTEGRITY METRICS ==="
+    fetch_metrics_txt | grep '^kintegrity_node_' || true
+    echo "=== TRACEE OUTPUT ON KOVID ==="
+    ssh_w3 "cat /tmp/tracee_kovid.log"
+    echo "=== KERNEL DMESG ON worker-03 ==="
+    ssh_w3 "sudo dmesg | tail -n 50"
+  } > "$kovid_out"
+}
+
+run_kovid_10trials() {
+  echo "=== [4b/5] KoviD 10-Trial Repeatability ==="
+  local out="$RAW_DIR/kovid_10trials.csv"
+  echo "trial,inject_utc,alert_utc,latency_s,delta_i,quorum_q,insmod_rc,persistent_status,persistent_delta_i" > "$out"
+
+  for n in worker-01 worker-02 worker-04 worker-05; do
+    set_agent_args "$n" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true"]'
+  done
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=full"]'
+  for trial in $(seq 1 10); do
+    rollback_worker03
+    if [ "$trial" -eq 1 ]; then
+      set_agent_args "worker-03" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true"]'
+    fi
+    wait_clean_cluster
+    local since_lines inj_out inj_utc insmod_rc alert_json st_json
+    since_lines="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | wc -l")"
+    inj_out="$(ssh_w3 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ; set +e; sudo insmod /tmp/kovid.ko; echo "INSMOD_RC=$?"')"
+    inj_utc="$(echo "$inj_out" | head -n1)"
+    insmod_rc="$(echo "$inj_out" | awk -F= '/^INSMOD_RC=/{print $2}')"
+    alert_json=""
+    for _ in $(seq 1 10); do
+      alert_json="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | tail -n +$((since_lines+1)) | grep '\"node\":\"worker-03\"' | grep '\"COMPROMISED\"' | head -n1 || true")"
+      if [ -n "$alert_json" ]; then break; fi
+      sleep 1
+    done
+    sleep 12
+    st_json="$(fetch_status_json)"
+    "$PY_BIN" - "$trial" "$inj_utc" "$alert_json" "$insmod_rc" "$st_json" >> "$out" <<'PY'
+import datetime as dt, json, sys
+def parse_ts(s):
+    s = s.strip().rstrip("Z")
+    if "." in s:
+        a, b = s.split(".", 1)
+        s = f"{a}.{b[:6]}"
+    return dt.datetime.fromisoformat(s).replace(tzinfo=dt.timezone.utc)
+trial, inj_s, raw_alert, insmod_rc, raw_st = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+obj = json.loads(raw_alert)
+lat = (parse_ts(obj["timestamp"]) - parse_ts(inj_s)).total_seconds()
+p_status, p_delta = -1, -1.0
+for _, nodes in json.loads(raw_st).items():
+    for n in nodes:
+        if n["NodeName"] == "worker-03":
+            p_status = int(n["Status"])
+            p_delta = float(n["MedianDeviation"])
+            break
+print(f'{trial},{inj_s},{obj["timestamp"]},{lat:.3f},{obj["delta_i"]:.4f},{obj["quorum_q"]:.2f},{insmod_rc},{p_status},{p_delta:.4f}')
+PY
+    echo "  kovid trial $trial/10 recorded"
+  done
+}
+
+run_fp_and_maintenance() {
+  echo "=== [5/5] Live R6 (modprobe nf_tables/nft_quota), R7 (maintenance API), & Soak ==="
+  local out="$RAW_DIR/live_fp_nf_tables_maintenance.txt"
+  rollback_worker03
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=full"]'
+
+  {
+    echo "### 1. R6 REPRODUCTION: modprobe nf_tables + nft_quota on worker-04 with --allow-signed-autoload=false (all 5 workers) ###"
+    ssh_w4 "sudo rmmod nft_quota 2>/dev/null || true"
+    for n in worker-01 worker-02 worker-03 worker-04 worker-05; do
+      set_agent_args "$n" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=false"]'
+    done
+    ssh_cp "sudo kubectl -n kintegrity-system rollout restart deploy/kintegrity-verifier >/dev/null && sudo kubectl -n kintegrity-system rollout status deploy/kintegrity-verifier --timeout=90s >/dev/null"
+    wait_clean_cluster
+    echo "MODPROBE_UTC=$(ssh_w4 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ; sudo modprobe nf_tables && sudo modprobe nft_quota' | head -n1)"
+    echo "WORKER04_LSMOD=$(ssh_w4 'lsmod | grep -E "nf_tables|nft_quota" | tr "\n" ";"')"
+    sleep 8
+    echo "--- STATUS WITH --allow-signed-autoload=false ---"
+    fetch_status_json
+    echo ""
+    echo "--- METRICS WITH --allow-signed-autoload=false ---"
+    fetch_metrics_txt | grep 'node="worker-04"' || true
+
+    echo ""
+    echo "### 2. R7 MAINTENANCE API + R6 FIX (--allow-signed-autoload=true across all 5 workers while nf_tables+nft_quota remain loaded) ###"
+    ssh_cp 'sudo kubectl -n kintegrity-system port-forward deploy/kintegrity-verifier 19091:9091 >/dev/null 2>&1 & PF=$!; sleep 1.5; echo -n "ENABLE_RESP="; curl -s -w " HTTP=%{http_code}\n" -X POST -H "Content-Type: application/json" -d '\''{"duration_s":120}'\'' http://127.0.0.1:19091/api/v1/maintenance; kill $PF 2>/dev/null || true'
+    for n in worker-01 worker-02 worker-03 worker-04 worker-05; do
+      set_agent_args "$n" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true"]'
+    done
+    wait_clean_cluster
+    echo "--- STATUS DURING MAINTENANCE WINDOW (--allow-signed-autoload=true, nft_quota loaded on worker-04) ---"
+    fetch_status_json
+    echo ""
+    ssh_cp 'sudo kubectl -n kintegrity-system port-forward deploy/kintegrity-verifier 19091:9091 >/dev/null 2>&1 & PF=$!; sleep 1.5; echo -n "DISABLE_RESP="; curl -s -w " HTTP=%{http_code}\n" -X POST -H "Content-Type: application/json" -d '\''{"duration_s":0}'\'' http://127.0.0.1:19091/api/v1/maintenance; kill $PF 2>/dev/null || true'
+    sleep 8
+    echo "--- STATUS AFTER MAINTENANCE DISABLED ---"
+    fetch_status_json
+    echo ""
+    echo "--- METRICS WITH --allow-signed-autoload=true ---"
+    fetch_metrics_txt | grep 'node="worker-04"' || true
+    echo "--- VERIFIER LOGS (LAST 10) ---"
+    ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier --tail=10"
+
+    echo ""
+    echo "### 3. CLEAN 5-WORKER SOAK WITH POD CHURN + NFT/IPTABLES ACTIVITY ###"
+    wait_clean_cluster
+    for wip in "$W1_IP" "$W2_IP" "$W3_IP" "$W4_IP" "$W5_IP"; do
+      sync_vm_clock_to_cp "$wip"
+    done
+    local soak_start soak_end start_epoch now_epoch alerts_before alerts_after ticks_before ticks_after
+    soak_start="$(ssh_cp 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ')"
+    start_epoch="$(date +%s)"
+    alerts_before="$(fetch_metrics_txt | awk -F' ' '/^kintegrity_alerts_total/{s+=$2} END{print s+0}')"
+    ticks_before="$(fetch_metrics_txt | awk -F' ' '/^kintegrity_verify_cycle_duration_seconds_count/{print $2+0}')"
+    echo "SOAK_START_UTC=$soak_start TARGET_SECONDS=$SOAK_SECONDS ALERTS_BEFORE=$alerts_before TICKS_BEFORE=$ticks_before"
+
+    local iter=0
+    while true; do
+      now_epoch="$(date +%s)"
+      if [ $((now_epoch - start_epoch)) -ge "$SOAK_SECONDS" ]; then
+        break
+      fi
+      iter=$((iter + 1))
+      if [ $((iter % 10)) -eq 0 ]; then
+        for wip in "$W1_IP" "$W2_IP" "$W3_IP" "$W4_IP" "$W5_IP"; do
+          sync_vm_clock_to_cp "$wip"
+        done
+        echo "[soak] elapsed=$((now_epoch - start_epoch))s/${SOAK_SECONDS}s iter=${iter}" >&2
+      fi
+      ssh_cp "sudo kubectl run soak-churn-${iter} --image=docker.io/rancher/mirrored-pause:3.6 --restart=Always >/dev/null 2>&1 || true"
+      sleep 10
+      ssh_cp "sudo kubectl delete pod soak-churn-${iter} --ignore-not-found --wait=false >/dev/null 2>&1 || true"
+      ssh_w4 "sudo nft list ruleset >/dev/null 2>&1 || true"
+      sleep 20
+    done
+
+    soak_end="$(ssh_cp 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ')"
+    local actual_s=$(( $(date +%s) - start_epoch ))
+    alerts_after="$(fetch_metrics_txt | awk -F' ' '/^kintegrity_alerts_total/{s+=$2} END{print s+0}')"
+    ticks_after="$(fetch_metrics_txt | awk -F' ' '/^kintegrity_verify_cycle_duration_seconds_count/{print $2+0}')"
+    echo "SOAK_END_UTC=$soak_end ACTUAL_SECONDS=$actual_s ALERTS_AFTER=$alerts_after NEW_ALERTS=$((alerts_after - alerts_before)) TICKS_DELTA=$((ticks_after - ticks_before))"
+    echo "--- FINAL CLEAN METRICS ---"
+    fetch_metrics_txt | grep '^kintegrity_' || true
+  } > "$out"
+}
+
+case "$STAGE" in
+  ablation)       run_ablation ;;
+  diamorphine10)  run_diamorphine_10trials ;;
+  watchdog10)     run_watchdog_10trials ;;
+  tracee_kovid)   run_tracee_and_kovid ;;
+  kovid10)        run_kovid_10trials ;;
+  fp_maintenance) run_fp_and_maintenance ;;
+  all)
+    run_ablation
+    run_diamorphine_10trials
+    run_watchdog_10trials
+    run_tracee_and_kovid
+    run_kovid_10trials
+    run_fp_and_maintenance
+    rollback_worker03
+    ;;
+  *)
+    echo "Usage: $0 [all|ablation|diamorphine10|watchdog10|tracee_kovid|kovid10|fp_maintenance]" >&2
+    exit 1
+    ;;
+esac

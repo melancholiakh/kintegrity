@@ -1,0 +1,13 @@
+SIGSTOP_UTC=2026-11-25T11:13:28.176Z
+STATUS_T9S=kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-02"} 1
+STATUS_T15S=kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-02"} 1
+---VERIFIER_LOGS---
+{"timestamp":"2026-11-25T11:13:35.45146629Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-02","cohort":"cohort-68eaadd44bdc","delta_i":0,"quorum_q":0,"status":"COMPROMISED","reason":"agent heartbeat lost for 7.928s (\u003e 7.5s): V_i(t)=0"}
+{"timestamp":"2026-11-25T11:13:43.435969307Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-03","cohort":"cohort-68eaadd44bdc","delta_i":0.30041436665900556,"quorum_q":0,"status":"COMPROMISED","reason":"kernel fingerprint diverged from cohort quorum"}
+---POST_SIGCONT_METRICS---
+kintegrity_alerts_total{node="worker-02",severity="CRITICAL"} 1
+kintegrity_ingest_reports_total{integrity_valid="false",node="worker-02"} 1
+kintegrity_ingest_reports_total{integrity_valid="true",node="worker-02"} 100
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-02"} 0.0005178617807983014
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-02"} 0.75
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-02"} 0

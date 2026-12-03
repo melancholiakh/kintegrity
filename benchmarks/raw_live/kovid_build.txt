@@ -1,0 +1,13 @@
+COMMIT=726670e712ba2bca5195bf044fa7dd783dbf223a
+UNAME=6.8.0-149-generic
+CMD=make clean && make PROCNAME=kvdproc
+=== MODINFO ===
+filename:       /tmp/artifacts/kovid.ko
+intree:         Y
+author:         whatever coorp
+license:        Dual BSD/GPL
+srcversion:     3175B1E4869BF6DDFC56983
+depends:        
+retpoline:      Y
+name:           kovid
+vermagic:       6.8.0-149-generic SMP preempt mod_unload modversions 

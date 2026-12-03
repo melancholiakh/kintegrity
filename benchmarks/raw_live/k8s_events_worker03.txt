@@ -1,0 +1,12 @@
+NAMESPACE   LAST SEEN   TYPE      REASON                     OBJECT           MESSAGE
+default     4m11s       Normal    CertificateExpirationOK    node/worker-03   Node and Certificate Authority certificates managed by k3s are OK
+default     4m11s       Normal    Starting                   node/worker-03   Starting kubelet.
+default     4m11s       Warning   InvalidDiskCapacity        node/worker-03   invalid capacity 0 on image filesystem
+default     4m11s       Normal    NodeHasSufficientMemory    node/worker-03   Node worker-03 status is now: NodeHasSufficientMemory
+default     4m11s       Normal    NodeHasNoDiskPressure      node/worker-03   Node worker-03 status is now: NodeHasNoDiskPressure
+default     4m11s       Normal    NodeHasSufficientPID       node/worker-03   Node worker-03 status is now: NodeHasSufficientPID
+default     4m11s       Normal    NodeAllocatableEnforced    node/worker-03   Updated Node Allocatable limit across pods
+default     4m7s        Normal    Starting                   node/worker-03   
+default     4m7s        Warning   Rebooted                   node/worker-03   Node worker-03 has been rebooted, boot id: 826a9ba0-1ae4-4e00-bbec-55c500d9e33c
+default     4m          Normal    RegisteredNode             node/worker-03   Node worker-03 event: Registered Node worker-03 in Controller
+default     26s         Warning   KernelIntegrityViolation   node/worker-03   [CRITICAL] cohort=cohort-68eaadd44bdc delta=0.6550 q=0.00: kernel fingerprint diverged from cohort quorum

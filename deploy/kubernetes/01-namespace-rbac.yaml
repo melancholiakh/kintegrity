@@ -1,0 +1,47 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kintegrity-system
+  labels:
+    app.kubernetes.io/part-of: kintegrity
+    # Pod Security Admission (PSA) namespace profile must be 'privileged' to permit
+    # hostPID, hostPath (/sys/kernel/btf), and CAP_BPF/CAP_PERFMON; the agent pod itself
+    # enforces container-level least privilege (securityContext.privileged: false).
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kintegrity-agent
+  namespace: kintegrity-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kintegrity-verifier
+  namespace: kintegrity-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kintegrity-verifier-role
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kintegrity-verifier-binding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kintegrity-verifier-role
+subjects:
+  - kind: ServiceAccount
+    name: kintegrity-verifier
+    namespace: kintegrity-system

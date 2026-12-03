@@ -1,0 +1,45 @@
+# syntax=docker/dockerfile:1
+
+FROM ubuntu:24.04 AS bpf-builder
+ARG TARGETARCH=amd64
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    clang llvm libbpf-dev linux-libc-dev linux-tools-common linux-tools-generic ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY bpf/ ./bpf/
+
+# Compile CO-RE eBPF bytecode (uses existing bpf/vmlinux.h or live host BTF)
+RUN set -eux; \
+    BPF_ARCH="$TARGETARCH"; \
+    if [ "$BPF_ARCH" = "amd64" ]; then BPF_ARCH="x86"; fi; \
+    if [ ! -f bpf/vmlinux.h ]; then \
+        if [ -r /sys/kernel/btf/vmlinux ]; then \
+            BPFTOOL_BIN="$(ls /usr/lib/linux-tools-*/bpftool 2>/dev/null | head -n1)"; \
+            BPFTOOL_BIN="${BPFTOOL_BIN:-bpftool}"; \
+            "$BPFTOOL_BIN" btf dump file /sys/kernel/btf/vmlinux format c > bpf/vmlinux.h; \
+        else \
+            echo "ERROR: bpf/vmlinux.h missing and /sys/kernel/btf/vmlinux unavailable in build sandbox; run 'make vmlinux' on Linux host first" >&2; \
+            exit 1; \
+        fi; \
+    fi; \
+    clang -O2 -g -Wall -Werror -Wno-missing-declarations -target bpf -D__TARGET_ARCH_${BPF_ARCH} -I./bpf -c bpf/kintegrity.bpf.c -o /tmp/kintegrity.bpf.o
+
+FROM golang:1.24-bookworm AS go-builder
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+WORKDIR /src
+COPY go.mod go.sum* ./
+RUN go mod download
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
+COPY proto/ ./proto/
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/kintegrity-agent ./cmd/agent
+
+FROM gcr.io/distroless/static-debian12
+COPY --from=go-builder /out/kintegrity-agent /usr/local/bin/kintegrity-agent
+COPY --from=bpf-builder /tmp/kintegrity.bpf.o /opt/kintegrity/kintegrity.bpf.o
+ENTRYPOINT ["/usr/local/bin/kintegrity-agent"]

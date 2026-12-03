@@ -1,0 +1,164 @@
+# HELP go_gc_duration_seconds A summary of the wall-time pause (stop-the-world) duration in garbage collection cycles.
+# TYPE go_gc_duration_seconds summary
+go_gc_duration_seconds{quantile="0"} 6.8389e-05
+go_gc_duration_seconds{quantile="0.25"} 6.8389e-05
+go_gc_duration_seconds{quantile="0.5"} 6.8389e-05
+go_gc_duration_seconds{quantile="0.75"} 6.8389e-05
+go_gc_duration_seconds{quantile="1"} 6.8389e-05
+go_gc_duration_seconds_sum 6.8389e-05
+go_gc_duration_seconds_count 1
+# HELP go_gc_gogc_percent Heap size target percentage configured by the user, otherwise 100. This value is set by the GOGC environment variable, and the runtime/debug.SetGCPercent function. Sourced from /gc/gogc:percent
+# TYPE go_gc_gogc_percent gauge
+go_gc_gogc_percent 100
+# HELP go_gc_gomemlimit_bytes Go runtime memory limit configured by the user, otherwise math.MaxInt64. This value is set by the GOMEMLIMIT environment variable, and the runtime/debug.SetMemoryLimit function. Sourced from /gc/gomemlimit:bytes
+# TYPE go_gc_gomemlimit_bytes gauge
+go_gc_gomemlimit_bytes 9.223372036854776e+18
+# HELP go_goroutines Number of goroutines that currently exist.
+# TYPE go_goroutines gauge
+go_goroutines 37
+# HELP go_info Information about the Go environment.
+# TYPE go_info gauge
+go_info{version="go1.27.4"} 1
+# HELP go_memstats_alloc_bytes Number of bytes allocated in heap and currently in use. Equals to /memory/classes/heap/objects:bytes.
+# TYPE go_memstats_alloc_bytes gauge
+go_memstats_alloc_bytes 2.963616e+06
+# HELP go_memstats_alloc_bytes_total Total number of bytes allocated in heap until now, even if released already. Equals to /gc/heap/allocs:bytes.
+# TYPE go_memstats_alloc_bytes_total counter
+go_memstats_alloc_bytes_total 5.03156e+06
+# HELP go_memstats_buck_hash_sys_bytes Number of bytes used by the profiling bucket hash table. Equals to /memory/classes/profiling/buckets:bytes.
+# TYPE go_memstats_buck_hash_sys_bytes gauge
+go_memstats_buck_hash_sys_bytes 1.444597e+06
+# HELP go_memstats_frees_total Total number of heap objects frees. Equals to /gc/heap/frees:objects + /gc/heap/tiny/allocs:objects.
+# TYPE go_memstats_frees_total counter
+go_memstats_frees_total 17359
+# HELP go_memstats_gc_sys_bytes Number of bytes used for garbage collection system metadata. Equals to /memory/classes/metadata/other:bytes.
+# TYPE go_memstats_gc_sys_bytes gauge
+go_memstats_gc_sys_bytes 2.68568e+06
+# HELP go_memstats_heap_alloc_bytes Number of heap bytes allocated and currently in use, same as go_memstats_alloc_bytes. Equals to /memory/classes/heap/objects:bytes.
+# TYPE go_memstats_heap_alloc_bytes gauge
+go_memstats_heap_alloc_bytes 2.963616e+06
+# HELP go_memstats_heap_idle_bytes Number of heap bytes waiting to be used. Equals to /memory/classes/heap/released:bytes + /memory/classes/heap/free:bytes.
+# TYPE go_memstats_heap_idle_bytes gauge
+go_memstats_heap_idle_bytes 3.702784e+06
+# HELP go_memstats_heap_inuse_bytes Number of heap bytes that are in use. Equals to /memory/classes/heap/objects:bytes + /memory/classes/heap/unused:bytes
+# TYPE go_memstats_heap_inuse_bytes gauge
+go_memstats_heap_inuse_bytes 3.997696e+06
+# HELP go_memstats_heap_objects Number of currently allocated objects. Equals to /gc/heap/objects:objects.
+# TYPE go_memstats_heap_objects gauge
+go_memstats_heap_objects 22676
+# HELP go_memstats_heap_released_bytes Number of heap bytes released to OS. Equals to /memory/classes/heap/released:bytes.
+# TYPE go_memstats_heap_released_bytes gauge
+go_memstats_heap_released_bytes 3.2768e+06
+# HELP go_memstats_heap_sys_bytes Number of heap bytes obtained from system. Equals to /memory/classes/heap/objects:bytes + /memory/classes/heap/unused:bytes + /memory/classes/heap/released:bytes + /memory/classes/heap/free:bytes.
+# TYPE go_memstats_heap_sys_bytes gauge
+go_memstats_heap_sys_bytes 7.70048e+06
+# HELP go_memstats_last_gc_time_seconds Number of seconds since 1970 of last garbage collection.
+# TYPE go_memstats_last_gc_time_seconds gauge
+go_memstats_last_gc_time_seconds 1.796050848515536e+09
+# HELP go_memstats_mallocs_total Total number of heap objects allocated, both live and gc-ed. Semantically a counter version for go_memstats_heap_objects gauge. Equals to /gc/heap/allocs:objects + /gc/heap/tiny/allocs:objects.
+# TYPE go_memstats_mallocs_total counter
+go_memstats_mallocs_total 40035
+# HELP go_memstats_mcache_inuse_bytes Number of bytes in use by mcache structures. Equals to /memory/classes/metadata/mcache/inuse:bytes.
+# TYPE go_memstats_mcache_inuse_bytes gauge
+go_memstats_mcache_inuse_bytes 2296
+# HELP go_memstats_mcache_sys_bytes Number of bytes used for mcache structures obtained from system. Equals to /memory/classes/metadata/mcache/inuse:bytes + /memory/classes/metadata/mcache/free:bytes.
+# TYPE go_memstats_mcache_sys_bytes gauge
+go_memstats_mcache_sys_bytes 16072
+# HELP go_memstats_mspan_inuse_bytes Number of bytes in use by mspan structures. Equals to /memory/classes/metadata/mspan/inuse:bytes.
+# TYPE go_memstats_mspan_inuse_bytes gauge
+go_memstats_mspan_inuse_bytes 69440
+# HELP go_memstats_mspan_sys_bytes Number of bytes used for mspan structures obtained from system. Equals to /memory/classes/metadata/mspan/inuse:bytes + /memory/classes/metadata/mspan/free:bytes.
+# TYPE go_memstats_mspan_sys_bytes gauge
+go_memstats_mspan_sys_bytes 81600
+# HELP go_memstats_next_gc_bytes Number of heap bytes when next garbage collection will take place. Equals to /gc/heap/goal:bytes.
+# TYPE go_memstats_next_gc_bytes gauge
+go_memstats_next_gc_bytes 4.194304e+06
+# HELP go_memstats_other_sys_bytes Number of bytes used for other system allocations. Equals to /memory/classes/other:bytes.
+# TYPE go_memstats_other_sys_bytes gauge
+go_memstats_other_sys_bytes 521627
+# HELP go_memstats_stack_inuse_bytes Number of bytes obtained from system for stack allocator in non-CGO environments. Equals to /memory/classes/heap/stacks:bytes.
+# TYPE go_memstats_stack_inuse_bytes gauge
+go_memstats_stack_inuse_bytes 688128
+# HELP go_memstats_stack_sys_bytes Number of bytes obtained from system for stack allocator. Equals to /memory/classes/heap/stacks:bytes + /memory/classes/os-stacks:bytes.
+# TYPE go_memstats_stack_sys_bytes gauge
+go_memstats_stack_sys_bytes 688128
+# HELP go_memstats_sys_bytes Number of bytes obtained from system. Equals to /memory/classes/total:byte.
+# TYPE go_memstats_sys_bytes gauge
+go_memstats_sys_bytes 1.3138184e+07
+# HELP go_sched_gomaxprocs_threads The current runtime.GOMAXPROCS setting, or the number of operating system threads that can execute user-level Go code simultaneously. Sourced from /sched/gomaxprocs:threads
+# TYPE go_sched_gomaxprocs_threads gauge
+go_sched_gomaxprocs_threads 1
+# HELP go_threads Number of OS threads created.
+# TYPE go_threads gauge
+go_threads 7
+# HELP kintegrity_alerts_total Total emitted SIEM/Kubernetes security alerts
+# TYPE kintegrity_alerts_total counter
+kintegrity_alerts_total{node="worker-03",severity="CRITICAL"} 1
+# HELP kintegrity_ingest_reports_total Total signed telemetry reports received from node agents
+# TYPE kintegrity_ingest_reports_total counter
+kintegrity_ingest_reports_total{integrity_valid="true",node="worker-01"} 21
+kintegrity_ingest_reports_total{integrity_valid="true",node="worker-02"} 21
+kintegrity_ingest_reports_total{integrity_valid="true",node="worker-03"} 21
+kintegrity_ingest_reports_total{integrity_valid="true",node="worker-04"} 21
+kintegrity_ingest_reports_total{integrity_valid="true",node="worker-05"} 21
+# HELP kintegrity_node_deviation Median pairwise fingerprint deviation Delta_i for each node
+# TYPE kintegrity_node_deviation gauge
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-01"} 0.0007703284116764292
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-02"} 0.0008983284116764293
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-03"} 0.6503799190275072
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-04"} 0.0011173086562560248
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-05"} 0.0008498106695067046
+# HELP kintegrity_node_quorum_ratio Agreement quorum ratio Q_i within epsilon for each node
+# TYPE kintegrity_node_quorum_ratio gauge
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-01"} 0.75
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-02"} 0.75
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-03"} 0
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-04"} 0.75
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-05"} 0.75
+# HELP kintegrity_node_status Decision verdict status (0=OK, 1=COMPROMISED, 2=SUSPICIOUS)
+# TYPE kintegrity_node_status gauge
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-01"} 0
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-02"} 0
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-03"} 1
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-04"} 0
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-05"} 0
+# HELP kintegrity_verify_cycle_duration_seconds Duration of pairwise cohort comparison cycles
+# TYPE kintegrity_verify_cycle_duration_seconds histogram
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.0001"} 103
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.0005"} 105
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.001"} 105
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.0025"} 105
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.005"} 105
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.01"} 105
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.025"} 105
+kintegrity_verify_cycle_duration_seconds_bucket{le="0.05"} 105
+kintegrity_verify_cycle_duration_seconds_bucket{le="+Inf"} 105
+kintegrity_verify_cycle_duration_seconds_sum 0.003149522
+kintegrity_verify_cycle_duration_seconds_count 105
+# HELP process_cpu_seconds_total Total user and system CPU time spent in seconds.
+# TYPE process_cpu_seconds_total counter
+process_cpu_seconds_total 0.74
+# HELP process_max_fds Maximum number of open file descriptors.
+# TYPE process_max_fds gauge
+process_max_fds 1.048576e+06
+# HELP process_network_receive_bytes_total Number of bytes received by the process over the network.
+# TYPE process_network_receive_bytes_total counter
+process_network_receive_bytes_total 143231
+# HELP process_network_transmit_bytes_total Number of bytes sent by the process over the network.
+# TYPE process_network_transmit_bytes_total counter
+process_network_transmit_bytes_total 96467
+# HELP process_open_fds Number of open file descriptors.
+# TYPE process_open_fds gauge
+process_open_fds 16
+# HELP process_resident_memory_bytes Resident memory size in bytes.
+# TYPE process_resident_memory_bytes gauge
+process_resident_memory_bytes 1.8874368e+07
+# HELP process_start_time_seconds Start time of the process since unix epoch in seconds.
+# TYPE process_start_time_seconds gauge
+process_start_time_seconds 1.79605079786e+09
+# HELP process_virtual_memory_bytes Virtual memory size in bytes.
+# TYPE process_virtual_memory_bytes gauge
+process_virtual_memory_bytes 1.303834624e+09
+# HELP process_virtual_memory_max_bytes Maximum amount of virtual memory available in bytes.
+# TYPE process_virtual_memory_max_bytes gauge
+process_virtual_memory_max_bytes 1.8446744073709552e+19

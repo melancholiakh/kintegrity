@@ -1,0 +1,88 @@
+### KOVID LIVE TEST ON worker-03 (Linux 6.8.0-149-generic) ###
+INJECT_UTC=2026-12-02T10:00:48.224Z
+INSMOD_RC=0
+LSMOD_KOVID=1
+TAINTED=0
+=== KINTEGRITY VERIFIER ALERTS ===
+{"timestamp":"2026-12-02T10:00:51.214300527Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-03","cohort":"cohort-68eaadd44bdc","delta_i":0.46071772039072034,"quorum_q":0,"status":"COMPROMISED","reason":"kernel fingerprint diverged from cohort quorum","anomalous_components":["modules_list[kovid]: unsigned out-of-tree kernel module (taint 'E')"]}
+{"timestamp":"2026-12-02T10:00:53.910276202Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-03","cohort":"cohort-68eaadd44bdc","delta_i":0.4624677337767793,"quorum_q":0,"status":"COMPROMISED","reason":"kernel fingerprint diverged from cohort quorum","anomalous_components":["modules_list[kovid]: module absent from /sys/module (sysfs DKOM)","modules_list[kovid]: unsigned out-of-tree kernel module (taint 'E')"]}
+{"timestamp":"2026-12-02T10:00:56.213519653Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-03","cohort":"cohort-68eaadd44bdc","delta_i":0.4624396058004572,"quorum_q":0,"status":"COMPROMISED","reason":"kernel fingerprint diverged from cohort quorum","anomalous_components":["modules_list[kovid]: module absent from /sys/module (sysfs DKOM)","modules_list[kovid]: unsigned out-of-tree kernel module (taint 'E')"]}
+{"timestamp":"2026-12-02T10:00:58.923300956Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-03","cohort":"cohort-68eaadd44bdc","delta_i":0.4740312190250621,"quorum_q":0,"status":"COMPROMISED","reason":"kernel fingerprint diverged from cohort quorum","anomalous_components":["modules_list[kovid]: module absent from /sys/module (sysfs DKOM)","modules_list[kovid]: unsigned out-of-tree kernel module (taint 'E')"]}
+{"timestamp":"2026-12-02T10:01:01.212911157Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-03","cohort":"cohort-68eaadd44bdc","delta_i":0.474115426629262,"quorum_q":0,"status":"COMPROMISED","reason":"kernel fingerprint diverged from cohort quorum","anomalous_components":["modules_list[kovid]: module absent from /sys/module (sysfs DKOM)","modules_list[kovid]: unsigned out-of-tree kernel module (taint 'E')"]}
+{"timestamp":"2026-12-02T10:01:03.926350508Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-03","cohort":"cohort-68eaadd44bdc","delta_i":0.45222194821032624,"quorum_q":0,"status":"COMPROMISED","reason":"kernel fingerprint diverged from cohort quorum","anomalous_components":["modules_list[kovid]: module absent from /sys/module (sysfs DKOM)","modules_list[kovid]: unsigned out-of-tree kernel module (taint 'E')"]}
+{"timestamp":"2026-12-02T10:01:06.211580603Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-03","cohort":"cohort-68eaadd44bdc","delta_i":0.4520400453060378,"quorum_q":0,"status":"COMPROMISED","reason":"kernel fingerprint diverged from cohort quorum","anomalous_components":["modules_list[kovid]: module absent from /sys/module (sysfs DKOM)","modules_list[kovid]: unsigned out-of-tree kernel module (taint 'E')"]}
+{"timestamp":"2026-12-02T10:01:09.022339786Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-03","cohort":"cohort-68eaadd44bdc","delta_i":0.450466223639312,"quorum_q":0,"status":"COMPROMISED","reason":"kernel fingerprint diverged from cohort quorum","anomalous_components":["modules_list[kovid]: module absent from /sys/module (sysfs DKOM)","modules_list[kovid]: unsigned out-of-tree kernel module (taint 'E')"]}
+{"timestamp":"2026-12-02T10:01:11.216627194Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-03","cohort":"cohort-68eaadd44bdc","delta_i":0.45044419720759393,"quorum_q":0,"status":"COMPROMISED","reason":"kernel fingerprint diverged from cohort quorum","anomalous_components":["modules_list[kovid]: module absent from /sys/module (sysfs DKOM)","modules_list[kovid]: unsigned out-of-tree kernel module (taint 'E')"]}
+{"timestamp":"2026-12-02T10:01:13.844988306Z","severity":"CRITICAL","component":"kintegrity-verifier","node":"worker-03","cohort":"cohort-68eaadd44bdc","delta_i":0.45203516625199947,"quorum_q":0,"status":"COMPROMISED","reason":"kernel fingerprint diverged from cohort quorum","anomalous_components":["modules_list[kovid]: module absent from /sys/module (sysfs DKOM)","modules_list[kovid]: unsigned out-of-tree kernel module (taint 'E')"]}
+=== KINTEGRITY STATUS ===
+{"cohort-68eaadd44bdc":[{"NodeName":"worker-04","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.11418577807947652,"MedianDeviation":0.0026492738046143913,"QuorumRatio":0.75,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-05","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.11443753555140933,"MedianDeviation":0.0023632592011163436,"QuorumRatio":0.75,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-02","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.11382865316456842,"MedianDeviation":0.0015972592011163442,"QuorumRatio":0.75,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-01","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.11509540244783678,"MedianDeviation":0.0027805037987346406,"QuorumRatio":0.75,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-03","CohortID":"cohort-68eaadd44bdc","Status":1,"Deviation":0.45160182686626016,"MedianDeviation":0.45166832948235913,"QuorumRatio":0,"IntegrityValid":true,"Reason":"kernel fingerprint diverged from cohort quorum","AnomalousComponents":["modules_list[kovid]: module absent from /sys/module (sysfs DKOM)","modules_list[kovid]: unsigned out-of-tree kernel module (taint 'E')"]}]}
+
+=== KINTEGRITY METRICS ===
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-01"} 0.0027805037987346406
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-02"} 0.0015972592011163442
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-03"} 0.45136181494097205
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-04"} 0.0026492738046143913
+kintegrity_node_deviation{cohort="cohort-68eaadd44bdc",node="worker-05"} 0.0023632592011163436
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-01"} 0.75
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-02"} 0.75
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-03"} 0
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-04"} 0.75
+kintegrity_node_quorum_ratio{cohort="cohort-68eaadd44bdc",node="worker-05"} 0.75
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-01"} 0
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-02"} 0
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-03"} 1
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-04"} 0
+kintegrity_node_status{cohort="cohort-68eaadd44bdc",node="worker-05"} 0
+=== TRACEE OUTPUT ON KOVID ===
+{"level":"warn","ts":1796205643.407904,"msg":"The tracee static can't load golang signatures. Skipping ..."}
+=== KERNEL DMESG ON worker-03 ===
+[  132.018023] sys_init: ftrace hook 0 on __x64_sys_exit_group
+[  132.018030] sys_init: ftrace hook 1 on __x64_sys_clone
+[  132.018031] sys_init: ftrace hook 2 on __x64_sys_read
+[  132.018032] sys_init: ftrace hook 3 on __x64_sys_bpf
+[  132.018033] sys_init: ftrace hook 4 on __x64_sys_recvmsg
+[  132.018033] sys_init: ftrace hook 5 on __x64_sys_lseek
+[  132.018034] sys_init: ftrace hook 6 on __x64_sys_statfs
+[  132.018035] sys_init: ftrace hook 7 on __x64_sys_unlinkat
+[  132.018035] sys_init: ftrace hook 8 on tcp4_seq_show
+[  132.018036] sys_init: ftrace hook 9 on udp4_seq_show
+[  132.018037] sys_init: ftrace hook 10 on tcp6_seq_show
+[  132.018038] sys_init: ftrace hook 11 on udp6_seq_show
+[  132.018038] sys_init: ftrace hook 12 on packet_rcv
+[  132.018039] sys_init: ftrace hook 13 on tpacket_rcv
+[  132.018040] sys_init: ftrace hook 14 on account_process_tick
+[  132.018040] sys_init: ftrace hook 15 on account_system_time
+[  132.018041] sys_init: ftrace hook 16 on audit_log_start
+[  132.018042] sys_init: ftrace hook 17 on filldir
+[  132.018043] sys_init: ftrace hook 18 on filldir64
+[  132.018043] sys_init: ftrace hook 19 on tty_read
+[  132.018044] sys_init: ftrace hook 20 on proc_dointvec
+[  132.018045] sys_init: ftrace hook 21 on vfs_statx
+[  132.073224] id error: id=0 key=0000000095aa3955
+[  132.086540] id error: id=1 key=0000000095aa3955
+[  132.126520] plain text: 70 a0 68 28 f7 df 61 98 00 00 00 00 00 00 00 00  p.h(..a.........
+[  132.126529] encrypted text: 37 3f a0 e3 e2 c6 f2 b8 37 a0 d8 71 9c 53 10 08  7?......7..q.S..
+[  132.126531] plain text: c3 6e 05 b7 93 35 c3 f7 37 a0 d8 71 9c 53 10 08  .n...5..7..q.S..
+[  132.126532] encrypted text: cd e6 e2 1c 57 81 6a 0a d9 3c 9b cf c7 ae 45 e5  ....W.j..<....E.
+[  132.126534] plain text: d5 6d de fc 79 aa 40 7c 00 00 00 00 00 00 00 00  .m..y.@|........
+[  132.126535] encrypted text: 33 9a f8 bc 0b 2f da 9a d5 6e 9a da 89 50 72 76  3..../...n...Prv
+[  132.126552] Waiting for event
+[  132.126584] hide [00000000464a2244] irq/102_pciehp : 2337
+[  132.126601] hide [000000006c6343fc] irq/101_pciehp : 2336
+[  132.126605] hide [00000000d8f577de] irq/100_pciehp : 2332
+[  132.126611] hide: 'a2b60ab3-faf8-4772-94f8-dd0b20b6f01e.ko' ino=0 size=0 from superblock 'untracked'
+[  132.126613] hide: 'a2b60ab3-faf8-4772-94f8-dd0b20b6f01e.sh' ino=0 size=0 from superblock 'untracked'
+[  132.126614] hide: 'kvdproc' ino=0 size=0 from superblock 'untracked'
+[  132.126615] loaded.
+[  137.269744] id error: id=0 key=00000000ca9f0cc5
+[  137.275011] id error: id=1 key=00000000ca9f0cc5
+[  142.252061] id error: id=0 key=00000000a816421c
+[  142.261954] id error: id=1 key=00000000a816421c
+[  147.251351] id error: id=0 key=000000004a6c8dac
+[  147.330990] id error: id=1 key=000000004a6c8dac
+[  152.252121] id error: id=0 key=000000004a6c8dac
+[  152.260961] id error: id=1 key=000000004a6c8dac
+[  157.248712] id error: id=0 key=0000000062060f40
+[  157.252687] id error: id=1 key=0000000062060f40
+[  162.250890] id error: id=0 key=0000000062060f40
+[  162.254836] id error: id=1 key=0000000062060f40

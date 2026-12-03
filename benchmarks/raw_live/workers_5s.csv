@@ -1,0 +1,6 @@
+node,cpu_pct,ram_mb
+worker-01,0.30,63.08
+worker-02,0.40,78.18
+worker-03,0.20,78.89
+worker-04,0.40,78.64
+worker-05,0.20,78.07

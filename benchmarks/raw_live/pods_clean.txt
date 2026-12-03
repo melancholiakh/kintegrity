@@ -1,0 +1,7 @@
+NAME                                   READY   STATUS    RESTARTS   AGE   IP           NODE        NOMINATED NODE   READINESS GATES
+kintegrity-agent-worker-01-tlzt6       1/1     Running   0          46s   10.42.1.35   worker-01   <none>           <none>
+kintegrity-agent-worker-02-xfhh6       1/1     Running   0          45s   10.42.2.25   worker-02   <none>           <none>
+kintegrity-agent-worker-03-prt76       1/1     Running   0          44s   10.42.3.11   worker-03   <none>           <none>
+kintegrity-agent-worker-04-ttmxv       1/1     Running   0          43s   10.42.4.25   worker-04   <none>           <none>
+kintegrity-agent-worker-05-g9l2s       1/1     Running   0          42s   10.42.5.25   worker-05   <none>           <none>
+kintegrity-verifier-85d5944956-7tcbx   1/1     Running   0          39s   10.42.0.41   k8s-cp      <none>           <none>

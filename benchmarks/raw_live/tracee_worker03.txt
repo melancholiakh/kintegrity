@@ -1,0 +1,10 @@
+### TRACEE LIVE INJECTION (diamorphine.ko on Linux 6.8.0-149-generic) ###
+START_UTC=2026-12-01T19:17:35.741Z
+INJECT_UTC=2026-12-01T19:17:41.425Z
+{"level":"warn","ts":1796152656.5929961,"msg":"The tracee static can't load golang signatures. Skipping ..."}
+{"timestamp":1796152666912941618,"threadStartTime":0,"processorId":0,"processId":0,"cgroupId":0,"threadId":0,"parentProcessId":0,"hostProcessId":0,"hostThreadId":0,"hostParentProcessId":0,"userId":0,"mountNamespace":0,"pidNamespace":0,"processName":"","executable":{"path":""},"hostName":"","containerId":"","container":{},"kubernetes":{},"eventId":"2025","eventName":"hidden_kernel_module","matchedPolicies":[""],"argsNum":3,"returnValue":0,"syscall":"","stackAddresses":[],"contextFlags":{"containerStarted":false,"isCompat":false},"threadEntityId":0,"processEntityId":0,"parentEntityId":0,"args":[{"name":"address","type":"string","value":"0xffffffffc10b7140"},{"name":"name","type":"string","value":"diamorphine"},{"name":"srcversion","type":"string","value":"82384E68B8623C3D906C6C6"}]}
+
+### TRACEE PRE-LOADED (diamorphine.ko already hidden before Tracee start) ###
+START_UTC=2026-12-01T19:17:55.751Z
+{"level":"warn","ts":1796152676.3631232,"msg":"The tracee static can't load golang signatures. Skipping ..."}
+{"timestamp":1796152685072654038,"threadStartTime":0,"processorId":0,"processId":0,"cgroupId":0,"threadId":0,"parentProcessId":0,"hostProcessId":0,"hostThreadId":0,"hostParentProcessId":0,"userId":0,"mountNamespace":0,"pidNamespace":0,"processName":"","executable":{"path":""},"hostName":"","containerId":"","container":{},"kubernetes":{},"eventId":"2025","eventName":"hidden_kernel_module","matchedPolicies":[""],"argsNum":3,"returnValue":0,"syscall":"","stackAddresses":[],"contextFlags":{"containerStarted":false,"isCompat":false},"threadEntityId":0,"processEntityId":0,"parentEntityId":0,"args":[{"name":"address","type":"string","value":"0xffffffffc10b7140"},{"name":"name","type":"string","value":"diamorphine"},{"name":"srcversion","type":"string","value":"82384E68B8623C3D906C6C6"}]}
