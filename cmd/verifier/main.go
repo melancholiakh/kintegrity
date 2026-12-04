@@ -531,6 +531,16 @@ func (s *Server) ingestReport(_ context.Context, rep agent.SignedReport, now tim
 	// of delivery schedule so a transient >7.5s pause emits a one-time V_i(t)=0 alert without permanent lockout.
 	packetValid := verifier.ValidateReportIntegrity(rep, uint64(now.UnixMilli()), rep.Fingerprint.TimestampMs, stForCheck, evalCfg)
 	valid := packetValid && !intervalViolation && !cohortPolicyViolation
+	clockSkewOnlyDuringMaint := false
+	if evalCfg.MaintenanceActive && !packetValid && !cohortPolicyViolation {
+		clockSkewOnlyDuringMaint = verifier.ValidateReportIntegrity(
+			rep,
+			rep.Fingerprint.TimestampMs, // isolates check from |t_recv - TimestampMs| > MaxJitterMs
+			rep.Fingerprint.TimestampMs,
+			stForCheck,
+			evalCfg,
+		)
+	}
 	if !valid {
 		log.Printf("integrity check failed node=%s seq=%d expectedSeq=%d jitterMs=%d hmacLen=%d policyViolation=%v dyn=%v",
 			node, rep.MonotonicCounter, stForCheck.LastCounter+1, now.UnixMilli()-int64(expectedMs), len(rep.HMACSignature), cohortPolicyViolation, rep.Fingerprint.EDyn)
@@ -581,6 +591,10 @@ func (s *Server) ingestReport(_ context.Context, rep agent.SignedReport, now tim
 		} else if evalCfg.MaintenanceActive && packetValid && intervalViolation && !cohortPolicyViolation {
 			status = verifier.StatusSuspicious
 			reason = "report arrived after maintenance restart pause (V_i(t)=0 suppressed during maintenance window)"
+			suppressAlert = true
+		} else if clockSkewOnlyDuringMaint {
+			status = verifier.StatusSuspicious
+			reason = "report rejected during maintenance due to node clock skew (> tau_max; awaiting NTP sync)"
 			suppressAlert = true
 		}
 		res := verifier.ComparisonResult{
@@ -1144,7 +1158,7 @@ func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {
 					activeNames = append(activeNames, nodeName)
 				}
 			}
-			if len(activeNames) == 0 {
+			if len(activeNames) != len(cohortNodes) {
 				continue
 			}
 			sort.Strings(activeNames)
@@ -1177,7 +1191,7 @@ func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(promotedCohorts) == 0 {
 			s.mu.Unlock()
-			http.Error(w, "cannot promote baseline: no registered cohort is unanimously StatusOK within epsilon", http.StatusConflict)
+			http.Error(w, "cannot promote baseline: no registered cohort has all nodes active and unanimously StatusOK within epsilon", http.StatusConflict)
 			return
 		}
 	}
@@ -1189,6 +1203,8 @@ func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {
 		if req.TargetBaseline != nil {
 			targetCopy := *req.TargetBaseline
 			s.maintenanceTargets[targetCopy.CohortID] = &targetCopy
+		} else {
+			s.maintenanceTargets = make(map[string]*fingerprint.Fingerprint)
 		}
 	}
 	until := s.maintenanceUntil

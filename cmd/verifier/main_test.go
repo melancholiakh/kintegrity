@@ -2518,3 +2518,232 @@ func TestMaintenanceTargetBaselineAPIAndEnforcement(t *testing.T) {
 		t.Fatalf("expected maintenanceTargets cleared after closing window, got %d", targetCount)
 	}
 }
+
+func TestPromoteBaselineRejectsIncompleteOrFailedCohort(t *testing.T) {
+	setupCohort := func(t *testing.T) (*Server, string, fingerprint.Fingerprint, time.Time) {
+		t.Helper()
+		keys := KeyStore{NodeKeys: map[string][]byte{
+			"w1": []byte("w1-secret-key-0123456789abcdefgh"),
+			"w2": []byte("w2-secret-key-0123456789abcdefgh"),
+			"w3": []byte("w3-secret-key-0123456789abcdefgh"),
+		}}
+		cfg := verifier.Config{
+			StaticWeights: []float64{0.35, 0.30, 0.20, 0.15},
+			BehavWeights:  []float64{0.02, 0.02, 0.01},
+			MaxDynSpread:  []float64{100.0, 10000.0, 100.0},
+			Epsilon:       0.08,
+			ThetaDelta:    0.15,
+			MaxJitterMs:   2500,
+			MinEntropy:    0.15,
+		}
+		srv := NewServer(cfg, 5*time.Second, keys, 60*time.Second, nil, nil)
+		t0 := time.Now()
+		var cohortID string
+		var oldRef fingerprint.Fingerprint
+		for idx, n := range []string{"w1", "w2", "w3"} {
+			rep := buildNodePayload(n, 0xffffffff81000000, false, 1, keys.NodeKeys[n])
+			rep.Fingerprint.EDyn = []float64{2.0 + float64(idx)*0.1, 1500.0, 15.0}
+			rep.Fingerprint.TimestampMs = uint64(t0.UnixMilli())
+			rep.HMACSignature = agent.ComputeReportHMAC(rep.Fingerprint, 1, keys.NodeKeys[n])
+			cohortID = rep.Fingerprint.CohortID
+			if idx == 0 {
+				oldRef = rep.Fingerprint
+			}
+			if res, ok := srv.ingestReport(context.Background(), rep, t0); !ok || len(res) == 0 {
+				t.Fatalf("expected initial report for %s accepted", n)
+			}
+		}
+		srv.mu.Lock()
+		refCopy := oldRef
+		srv.baselines[cohortID] = &refCopy
+		srv.mu.Unlock()
+
+		// Open maintenance window and update all 3 nodes cleanly first.
+		openRec := httptest.NewRecorder()
+		srv.AdminHandler().ServeHTTP(openRec, httptest.NewRequest(http.MethodPost, "/api/v1/maintenance", strings.NewReader(`{"duration_s":600}`)))
+		if openRec.Code != http.StatusOK {
+			t.Fatalf("expected 200 OK opening maintenance, got %d", openRec.Code)
+		}
+		t1 := t0.Add(5 * time.Second)
+		for idx, n := range []string{"w1", "w2", "w3"} {
+			rep := buildNodePayload(n, 0xffffffff81000000, false, 2, keys.NodeKeys[n])
+			rep.Fingerprint.HText[0][0] ^= 0x55
+			rep.Fingerprint.EDyn = []float64{2.1 + float64(idx)*0.1, 1500.0, 15.0}
+			rep.Fingerprint.TimestampMs = uint64(t1.UnixMilli())
+			rep.HMACSignature = agent.ComputeReportHMAC(rep.Fingerprint, 2, keys.NodeKeys[n])
+			srv.ingestReport(context.Background(), rep, t1)
+		}
+		return srv, cohortID, oldRef, t1
+	}
+
+	t.Run("IntegrityFailedNodeRejectsPromotion", func(t *testing.T) {
+		srv, cohortID, oldRef, _ := setupCohort(t)
+		srv.mu.Lock()
+		srv.states["w3"].IntegrityFailed = true
+		srv.mu.Unlock()
+
+		closeRec := httptest.NewRecorder()
+		srv.AdminHandler().ServeHTTP(closeRec, httptest.NewRequest(http.MethodPost, "/api/v1/maintenance", strings.NewReader(`{"duration_s":0,"promote_baseline":true}`)))
+		if closeRec.Code != http.StatusConflict {
+			t.Fatalf("expected 409 Conflict when w3 has IntegrityFailed=true, got %d: %s", closeRec.Code, closeRec.Body.String())
+		}
+		srv.mu.Lock()
+		gotH0 := srv.baselines[cohortID].HText[0][0]
+		untilZero := srv.maintenanceUntil.IsZero()
+		srv.mu.Unlock()
+		if gotH0 != oldRef.HText[0][0] || untilZero {
+			t.Fatalf("expected old F_ref and maintenanceUntil preserved on 409, got H0=0x%x untilZero=%v", gotH0, untilZero)
+		}
+	})
+
+	t.Run("HeartbeatExpiredNodeRejectsPromotion", func(t *testing.T) {
+		srv, cohortID, oldRef, t1 := setupCohort(t)
+		srv.mu.Lock()
+		srv.states["w3"].LastSeen = t1.Add(-60 * time.Second)
+		srv.mu.Unlock()
+		srv.CheckHeartbeats(t1)
+
+		closeRec := httptest.NewRecorder()
+		srv.AdminHandler().ServeHTTP(closeRec, httptest.NewRequest(http.MethodPost, "/api/v1/maintenance", strings.NewReader(`{"duration_s":0,"promote_baseline":true}`)))
+		if closeRec.Code != http.StatusConflict {
+			t.Fatalf("expected 409 Conflict when w3 heartbeat expired, got %d: %s", closeRec.Code, closeRec.Body.String())
+		}
+		srv.mu.Lock()
+		gotH0 := srv.baselines[cohortID].HText[0][0]
+		untilZero := srv.maintenanceUntil.IsZero()
+		srv.mu.Unlock()
+		if gotH0 != oldRef.HText[0][0] || untilZero {
+			t.Fatalf("expected old F_ref and maintenanceUntil preserved on 409, got H0=0x%x untilZero=%v", gotH0, untilZero)
+		}
+	})
+}
+
+func TestMaintenanceReopenWithoutTargetClearsStaleTarget(t *testing.T) {
+	keys := KeyStore{NodeKeys: map[string][]byte{
+		"w1": []byte("w1-secret-key-0123456789abcdefgh"),
+	}}
+	srv := NewServer(verifier.Config{
+		StaticWeights: []float64{0.35, 0.30, 0.20, 0.15},
+		BehavWeights:  []float64{0.02, 0.02, 0.01},
+		MaxDynSpread:  []float64{100.0, 10000.0, 100.0},
+		Epsilon:       0.08,
+		ThetaDelta:    0.15,
+		MaxJitterMs:   2500,
+		MinEntropy:    0.15,
+	}, 5*time.Second, keys, 60*time.Second, nil, nil)
+
+	targetRep := buildNodePayload("target", 0xffffffff81000000, false, 1, keys.NodeKeys["w1"])
+	targetRep.Fingerprint.HText[0][0] ^= 0x55
+	openWithTarget, err := json.Marshal(maintenanceRequest{
+		DurationS:      600,
+		TargetBaseline: &targetRep.Fingerprint,
+	})
+	if err != nil {
+		t.Fatalf("marshal maintenanceRequest: %v", err)
+	}
+	rec1 := httptest.NewRecorder()
+	srv.AdminHandler().ServeHTTP(rec1, httptest.NewRequest(http.MethodPost, "/api/v1/maintenance", bytes.NewReader(openWithTarget)))
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK opening maintenance with target_baseline, got %d: %s", rec1.Code, rec1.Body.String())
+	}
+	srv.mu.Lock()
+	if len(srv.maintenanceTargets) != 1 {
+		srv.mu.Unlock()
+		t.Fatalf("expected 1 maintenanceTarget after opening with target_baseline, got %d", len(srv.maintenanceTargets))
+	}
+	srv.mu.Unlock()
+
+	rec2 := httptest.NewRecorder()
+	srv.AdminHandler().ServeHTTP(rec2, httptest.NewRequest(http.MethodPost, "/api/v1/maintenance", strings.NewReader(`{"duration_s":300}`)))
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK reopening maintenance without target_baseline, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+	srv.mu.Lock()
+	targetCount := len(srv.maintenanceTargets)
+	untilZero := srv.maintenanceUntil.IsZero()
+	srv.mu.Unlock()
+	if targetCount != 0 {
+		t.Fatalf("expected stale maintenanceTargets cleared when reopening without target_baseline, got %d", targetCount)
+	}
+	if untilZero {
+		t.Fatalf("expected maintenanceUntil to remain active after reopening with duration_s=300")
+	}
+}
+
+func TestMaintenanceSuppressesRebootClockSkewAlertButBlocksQuorum(t *testing.T) {
+	var mu sync.Mutex
+	var emitted []alerter.SIEMAlert
+	keys := KeyStore{NodeKeys: map[string][]byte{
+		"w1": []byte("w1-secret-key-0123456789abcdefgh"),
+		"w2": []byte("w2-secret-key-0123456789abcdefgh"),
+	}}
+	cfg := verifier.Config{
+		StaticWeights: []float64{0.35, 0.30, 0.20, 0.15},
+		BehavWeights:  []float64{0.02, 0.02, 0.01},
+		MaxDynSpread:  []float64{100.0, 10000.0, 100.0},
+		Epsilon:       0.08,
+		ThetaDelta:    0.15,
+		MaxJitterMs:   2500,
+		MinEntropy:    0.15,
+	}
+	srv := NewServer(cfg, 5*time.Second, keys, 0, func(a alerter.SIEMAlert) {
+		mu.Lock()
+		emitted = append(emitted, a)
+		mu.Unlock()
+	}, nil)
+
+	// Open maintenance window.
+	t0 := time.Now()
+	srv.mu.Lock()
+	srv.maintenanceUntil = t0.Add(120 * time.Second)
+	srv.mu.Unlock()
+
+	// 1. Authentic report with +60s clock skew (> MaxJitterMs=2500) during MaintenanceActive:
+	//    must return StatusSuspicious, IntegrityValid=false, suppress CRITICAL alert, and stay out of s.cohorts.
+	skewRep := buildNodePayload("w1", 0xffffffff81000000, false, 1, keys.NodeKeys["w1"])
+	skewRep.Fingerprint.TimestampMs = uint64(t0.Add(60 * time.Second).UnixMilli())
+	skewRep.HMACSignature = agent.ComputeReportHMAC(skewRep.Fingerprint, 1, keys.NodeKeys["w1"])
+
+	resSkew, okSkew := srv.ingestReport(context.Background(), skewRep, t0)
+	if !okSkew || len(resSkew) != 1 {
+		t.Fatalf("expected single result for clock-skewed report, got ok=%v res=%+v", okSkew, resSkew)
+	}
+	if resSkew[0].Status != verifier.StatusSuspicious || resSkew[0].IntegrityValid {
+		t.Fatalf("expected StatusSuspicious and IntegrityValid=false for reboot clock skew in maintenance, got %+v", resSkew[0])
+	}
+	mu.Lock()
+	alertCountAfterSkew := len(emitted)
+	mu.Unlock()
+	if alertCountAfterSkew != 0 {
+		t.Fatalf("expected 0 CRITICAL alerts for clock skew during maintenance, got %d", alertCountAfterSkew)
+	}
+	srv.mu.Lock()
+	cohortMembers := srv.cohorts[skewRep.Fingerprint.CohortID]
+	_, inCohort := cohortMembers["w1"]
+	srv.mu.Unlock()
+	if inCohort {
+		t.Fatalf("expected clock-skewed node w1 NOT admitted to s.cohorts")
+	}
+
+	// 2. Bad HMAC during MaintenanceActive must still fail closed: StatusCompromised + CRITICAL alert.
+	badHMACRep := buildNodePayload("w2", 0xffffffff81000000, false, 1, keys.NodeKeys["w2"])
+	badHMACRep.Fingerprint.TimestampMs = uint64(t0.UnixMilli())
+	badHMACRep.HMACSignature = make([]byte, 32) // zeroed invalid HMAC
+	resBad, okBad := srv.ingestReport(context.Background(), badHMACRep, t0)
+	if !okBad || len(resBad) != 1 {
+		t.Fatalf("expected single result for bad HMAC report, got ok=%v res=%+v", okBad, resBad)
+	}
+	if resBad[0].Status != verifier.StatusCompromised || resBad[0].IntegrityValid {
+		t.Fatalf("expected StatusCompromised and IntegrityValid=false for bad HMAC during maintenance, got %+v", resBad[0])
+	}
+	mu.Lock()
+	alertCountAfterBad := len(emitted)
+	var lastAlert alerter.SIEMAlert
+	if alertCountAfterBad > 0 {
+		lastAlert = emitted[alertCountAfterBad-1]
+	}
+	mu.Unlock()
+	if alertCountAfterBad != 1 || lastAlert.Severity != "CRITICAL" {
+		t.Fatalf("expected 1 CRITICAL alert for bad HMAC during maintenance, got count=%d last=%+v", alertCountAfterBad, lastAlert)
+	}
+}

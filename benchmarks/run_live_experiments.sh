@@ -644,6 +644,7 @@ run_fp_and_maintenance() {
 
 run_r7_rolling_update() {
   local out="$RAW_DIR/live_r7_rolling_update.txt"
+  ensure_cp_time_server
   {
     echo "### PHASE A: LIVE R7 IN-COHORT ROLLING UPDATE WITH target_baseline + promote_baseline ###"
     date -u +"START_UTC=%Y-%m-%dT%H:%M:%SZ"
@@ -652,9 +653,65 @@ run_r7_rolling_update() {
       ssh_cp "sudo kubectl -n kintegrity-system rollout status ds/kintegrity-agent-$w --timeout=90s >/dev/null"
     done
     sleep 10
+
+    ssh_cp 'sudo kubectl -n kintegrity-system port-forward deploy/kintegrity-verifier 19091:9091 >/dev/null 2>&1 & PF=$!; sleep 1.5; curl -s "http://127.0.0.1:19091/api/v1/fingerprint?node=worker-01" > /tmp/fp_old.json; echo -n "BASELINE_OLD_RESP="; curl -s -w " HTTP=%{http_code}\n" -X POST -H "Content-Type: application/json" -d @/tmp/fp_old.json http://127.0.0.1:19091/api/v1/baseline; kill $PF 2>/dev/null || true'
+
+    ssh "${SSH_OPTS[@]}" "${SSH_USER}@${W1_IP}" "sudo modprobe dummy"
+    sleep 8
+    ssh_cp 'sudo kubectl -n kintegrity-system port-forward deploy/kintegrity-verifier 19091:9091 >/dev/null 2>&1 & PF=$!; sleep 1.5; curl -s "http://127.0.0.1:19091/api/v1/fingerprint?node=worker-01" > /tmp/fp_target.json; kill $PF 2>/dev/null || true'
+    ssh "${SSH_OPTS[@]}" "${SSH_USER}@${W1_IP}" "sudo rmmod dummy"
+    sleep 8
+
     echo "--- ALERTS_BEFORE ---"
     fetch_metrics_txt | grep '^kintegrity_alerts_total' || true
+    ssh_cp 'python3 -c "import json; tb=json.load(open(\"/tmp/fp_target.json\")); json.dump({\"duration_s\":300,\"target_baseline\":tb}, open(\"/tmp/maint_open.json\",\"w\"))"; sudo kubectl -n kintegrity-system port-forward deploy/kintegrity-verifier 19091:9091 >/dev/null 2>&1 & PF=$!; sleep 1.5; echo -n "MAINT_OPEN_WITH_TARGET="; curl -s -w " HTTP=%{http_code}\n" -X POST -H "Content-Type: application/json" -d @/tmp/maint_open.json http://127.0.0.1:19091/api/v1/maintenance; kill $PF 2>/dev/null || true'
+
+    for wip in "$W1_IP" "$W2_IP"; do
+      ssh "${SSH_OPTS[@]}" "${SSH_USER}@${wip}" "sudo modprobe dummy"
+      sleep 8
+      echo "--- STATUS_AFTER_${wip} ---"
+      fetch_status_json
+      echo ""
+    done
+
+    ssh "${SSH_OPTS[@]}" "${SSH_USER}@${W3_IP}" "sudo modprobe ipip"
+    sleep 8
+    echo "--- STATUS_ROGUE_WORKER03_IPIP ---"
+    fetch_status_json
+    echo ""
+    ssh "${SSH_OPTS[@]}" "${SSH_USER}@${W3_IP}" "sudo modprobe -r ipip"
+
+    for wip in "$W3_IP" "$W4_IP" "$W5_IP"; do
+      ssh "${SSH_OPTS[@]}" "${SSH_USER}@${wip}" "sudo modprobe dummy"
+    done
+    sleep 10
+    echo "--- STATUS_5_OF_5_TARGET_MATCH ---"
+    fetch_status_json
+    echo ""
+
+    ssh_cp 'sudo kubectl -n kintegrity-system port-forward deploy/kintegrity-verifier 19091:9091 >/dev/null 2>&1 & PF=$!; sleep 1.5; echo -n "MAINT_CLOSE_PROMOTE="; curl -s -w " HTTP=%{http_code}\n" -X POST -H "Content-Type: application/json" -d "{\"duration_s\":0,\"promote_baseline\":true}" http://127.0.0.1:19091/api/v1/maintenance; kill $PF 2>/dev/null || true'
+    sleep 10
+    echo "--- STATUS_POST_PROMOTION ---"
+    fetch_status_json
+    echo ""
+    echo "--- ALERTS_AFTER ---"
+    fetch_metrics_txt | grep '^kintegrity_alerts_total' || true
+
+    for wip in "$W1_IP" "$W2_IP" "$W3_IP" "$W4_IP" "$W5_IP"; do
+      ssh "${SSH_OPTS[@]}" "${SSH_USER}@${wip}" "sudo rmmod dummy 2>/dev/null || true"
+    done
+    for w in worker-01 worker-02 worker-03 worker-04 worker-05; do
+      ssh_cp "sudo kubectl -n kintegrity-system patch ds kintegrity-agent-$w --type=json -p='[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/args\",\"value\":[\"--period=5s\",\"--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443\",\"--allow-signed-autoload=true\"]}]' >/dev/null"
+      ssh_cp "sudo kubectl -n kintegrity-system rollout status ds/kintegrity-agent-$w --timeout=90s >/dev/null"
+    done
+    date -u +"END_UTC=%Y-%m-%dT%H:%M:%SZ"
+
+    echo ""
     echo "### PHASE B: LIVE KERNEL REBOOT ROLLING UPDATE (6.8.0-149-generic -> 6.8.0-151-generic) ###"
+    echo "--- PHASE_B_ALERTS_BEFORE ---"
+    fetch_metrics_txt | grep '^kintegrity_alerts_total' || true
+    ssh_cp 'sudo kubectl -n kintegrity-system port-forward deploy/kintegrity-verifier 19091:9091 >/dev/null 2>&1 & PF=$!; sleep 1.5; echo -n "PHASE_B_MAINT_OPEN="; curl -s -w " HTTP=%{http_code}\n" -X POST -H "Content-Type: application/json" -d "{\"duration_s\":1800}" http://127.0.0.1:19091/api/v1/maintenance; kill $PF 2>/dev/null || true'
+
     for w in worker-01 worker-02 worker-03 worker-04 worker-05; do
       local wip
       case "$w" in
@@ -667,16 +724,30 @@ run_r7_rolling_update() {
       ssh_cp "sudo kubectl cordon $w >/dev/null"
       "$VBOX" controlvm "$w" setlinkstate2 on >/dev/null 2>&1 || true
       sleep 2
-      ssh "${SSH_OPTS[@]}" "${SSH_USER}@${wip}" "sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Check-Date=false update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends linux-image-6.8.0-151-generic >/dev/null"
+      ssh "${SSH_OPTS[@]}" "${SSH_USER}@${wip}" "while sudo fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1; do sleep 2; done; sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Check-Date=false update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends linux-image-6.8.0-151-generic >/dev/null"
       "$VBOX" controlvm "$w" setlinkstate2 off >/dev/null 2>&1 || true
       ssh "${SSH_OPTS[@]}" "${SSH_USER}@${wip}" "sudo reboot" 2>/dev/null || true
       sleep 15
       wait_ssh "$wip"
       sync_vm_clock_to_cp "$wip"
-      ssh_cp "sudo kubectl uncordon $w && sudo kubectl -n kintegrity-system rollout status ds/kintegrity-agent-$w --timeout=90s >/dev/null"
-      sleep 10
+      ssh_cp "sudo kubectl uncordon $w >/dev/null && sudo kubectl -n kintegrity-system rollout restart ds/kintegrity-agent-$w >/dev/null && sudo kubectl -n kintegrity-system rollout status ds/kintegrity-agent-$w --timeout=90s >/dev/null"
+      sleep 12
+      if [ "$w" = "worker-01" ]; then
+        ssh_cp 'sudo kubectl -n kintegrity-system port-forward deploy/kintegrity-verifier 19091:9091 >/dev/null 2>&1 & PF=$!; sleep 1.5; curl -s "http://127.0.0.1:19091/api/v1/fingerprint?node=worker-01" > /tmp/fp_6_8_0_151.json; echo -n "BASELINE_COHORT_NEW_RESP="; curl -s -w " HTTP=%{http_code}\n" -X POST -H "Content-Type: application/json" -d @/tmp/fp_6_8_0_151.json http://127.0.0.1:19091/api/v1/baseline; kill $PF 2>/dev/null || true'
+      fi
     done
-    sleep 12
+
+    for _ in $(seq 1 12); do
+      if fetch_status_json | "$PY_BIN" -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if any(len(v)==5 and all(n['Status']==0 and n['IntegrityValid'] for n in v) for v in d.values()) else 1)" 2>/dev/null; then
+        break
+      fi
+      sleep 5
+    done
+
+    ssh_cp 'sudo kubectl -n kintegrity-system port-forward deploy/kintegrity-verifier 19091:9091 >/dev/null 2>&1 & PF=$!; sleep 1.5; echo -n "PHASE_B_MAINT_CLOSE_5OF5="; curl -s -w " HTTP=%{http_code}\n" -X POST -H "Content-Type: application/json" -d "{\"duration_s\":0}" http://127.0.0.1:19091/api/v1/maintenance; kill $PF 2>/dev/null || true'
+    sleep 10
+    echo "--- PHASE_B_ALERTS_AFTER ---"
+    fetch_metrics_txt | grep '^kintegrity_alerts_total' || true
     echo "--- PHASE_B_FINAL_5_OF_5_VERIFIED ---"
     fetch_status_json
     echo ""
