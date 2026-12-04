@@ -31,7 +31,7 @@ spec:
                     operator: DoesNotExist
       containers:
         - name: agent
-          image: ghcr.io/melancholiakh/kintegrity-agent:v1.1.0
+          image: ghcr.io/melancholiakh/kintegrity-agent:v1.1.1
           args:
             - --period=5s
             - --verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443

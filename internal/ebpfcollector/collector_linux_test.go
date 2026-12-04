@@ -210,3 +210,37 @@ func TestLinuxCollectorPollSnapshotTimeoutDetachedLinkAndDroppedEvents(t *testin
 	default:
 	}
 }
+
+func TestValidateRequiredPrograms(t *testing.T) {
+	if err := validateRequiredPrograms(nil); err == nil {
+		t.Fatal("expected error for nil program map")
+	}
+
+	for _, omitted := range requiredBPFPrograms {
+		progs := map[string]*ebpf.Program{
+			"collect_kernel_snapshot": &ebpf.Program{},
+			"trace_module_load":       &ebpf.Program{},
+			"trace_sys_enter_bpf":     &ebpf.Program{},
+		}
+		delete(progs, omitted)
+		err := validateRequiredPrograms(progs)
+		if err == nil || !strings.Contains(err.Error(), omitted) {
+			t.Fatalf("missing %s: expected error mentioning %q, got %v", omitted, omitted, err)
+		}
+
+		progs[omitted] = nil
+		errNil := validateRequiredPrograms(progs)
+		if errNil == nil || !strings.Contains(errNil.Error(), omitted) {
+			t.Fatalf("nil %s: expected error mentioning %q, got %v", omitted, omitted, errNil)
+		}
+	}
+
+	valid := map[string]*ebpf.Program{
+		"collect_kernel_snapshot": &ebpf.Program{},
+		"trace_module_load":       &ebpf.Program{},
+		"trace_sys_enter_bpf":     &ebpf.Program{},
+	}
+	if err := validateRequiredPrograms(valid); err != nil {
+		t.Fatalf("expected nil error when all required programs present (without optional trace_module_free / audit_kernel_load_data), got %v", err)
+	}
+}

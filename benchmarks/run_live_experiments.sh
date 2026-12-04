@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Reproducible orchestration script for SPEC 2 live VirtualBox + k3s experiments.
 # Supports running all stages or a specific stage:
-#   ./run_live_experiments.sh [all|ablation|diamorphine10|watchdog10|tracee_kovid|fp_maintenance]
+#   ./run_live_experiments.sh [all|ablation|diamorphine10|watchdog10|tracee_kovid|fp_maintenance|r7_rolling_update]
 
 STAGE="${1:-all}"
 SOAK_SECONDS="${SOAK_SECONDS:-18000}"
@@ -83,12 +83,12 @@ sync_vm_clock_to_cp() {
 }
 
 stage_w3_artifacts() {
-  scp "${SSH_OPTS[@]}" "${SSH_USER}@${CP_IP}:/tmp/artifacts/kintegrity-v1.1.0.tar" "${SSH_USER}@${W3_IP}:/tmp/kintegrity-v1.1.0.tar" >/dev/null
+  scp "${SSH_OPTS[@]}" "${SSH_USER}@${CP_IP}:/tmp/artifacts/kintegrity-v1.1.1.tar" "${SSH_USER}@${W3_IP}:/tmp/kintegrity-v1.1.1.tar" >/dev/null
   if ssh_cp "test -f /tmp/artifacts/diamorphine.ko"; then
     scp "${SSH_OPTS[@]}" "${SSH_USER}@${CP_IP}:/tmp/artifacts/diamorphine.ko" "${SSH_USER}@${W3_IP}:/tmp/diamorphine.ko" >/dev/null
   fi
   scp "${SSH_OPTS[@]}" "${SSH_USER}@${CP_IP}:/tmp/artifacts/kovid.ko" "${SSH_USER}@${W3_IP}:/tmp/kovid.ko" >/dev/null
-  ssh_w3 "sudo k3s ctr -n k8s.io images import /tmp/kintegrity-v1.1.0.tar >/dev/null"
+  ssh_w3 "sudo k3s ctr -n k8s.io images import /tmp/kintegrity-v1.1.1.tar >/dev/null"
 }
 
 rollback_worker03() {
@@ -642,13 +642,55 @@ run_fp_and_maintenance() {
   } > "$out"
 }
 
+run_r7_rolling_update() {
+  local out="$RAW_DIR/live_r7_rolling_update.txt"
+  {
+    echo "### PHASE A: LIVE R7 IN-COHORT ROLLING UPDATE WITH target_baseline + promote_baseline ###"
+    date -u +"START_UTC=%Y-%m-%dT%H:%M:%SZ"
+    for w in worker-01 worker-02 worker-03 worker-04 worker-05; do
+      ssh_cp "sudo kubectl -n kintegrity-system patch ds kintegrity-agent-$w --type=json -p='[{\"op\":\"replace\",\"path\":\"/spec/template/spec/containers/0/args\",\"value\":[\"--period=5s\",\"--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443\",\"--allow-signed-autoload=false\"]}]' >/dev/null"
+      ssh_cp "sudo kubectl -n kintegrity-system rollout status ds/kintegrity-agent-$w --timeout=90s >/dev/null"
+    done
+    sleep 10
+    echo "--- ALERTS_BEFORE ---"
+    fetch_metrics_txt | grep '^kintegrity_alerts_total' || true
+    echo "### PHASE B: LIVE KERNEL REBOOT ROLLING UPDATE (6.8.0-149-generic -> 6.8.0-151-generic) ###"
+    for w in worker-01 worker-02 worker-03 worker-04 worker-05; do
+      local wip
+      case "$w" in
+        worker-01) wip="$W1_IP" ;;
+        worker-02) wip="$W2_IP" ;;
+        worker-03) wip="$W3_IP" ;;
+        worker-04) wip="$W4_IP" ;;
+        worker-05) wip="$W5_IP" ;;
+      esac
+      ssh_cp "sudo kubectl cordon $w >/dev/null"
+      "$VBOX" controlvm "$w" setlinkstate2 on >/dev/null 2>&1 || true
+      sleep 2
+      ssh "${SSH_OPTS[@]}" "${SSH_USER}@${wip}" "sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Check-Date=false update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends linux-image-6.8.0-151-generic >/dev/null"
+      "$VBOX" controlvm "$w" setlinkstate2 off >/dev/null 2>&1 || true
+      ssh "${SSH_OPTS[@]}" "${SSH_USER}@${wip}" "sudo reboot" 2>/dev/null || true
+      sleep 15
+      wait_ssh "$wip"
+      sync_vm_clock_to_cp "$wip"
+      ssh_cp "sudo kubectl uncordon $w && sudo kubectl -n kintegrity-system rollout status ds/kintegrity-agent-$w --timeout=90s >/dev/null"
+      sleep 10
+    done
+    sleep 12
+    echo "--- PHASE_B_FINAL_5_OF_5_VERIFIED ---"
+    fetch_status_json
+    echo ""
+  } > "$out"
+}
+
 case "$STAGE" in
-  ablation)       run_ablation ;;
-  diamorphine10)  run_diamorphine_10trials ;;
-  watchdog10)     run_watchdog_10trials ;;
-  tracee_kovid)   run_tracee_and_kovid ;;
-  kovid10)        run_kovid_10trials ;;
-  fp_maintenance) run_fp_and_maintenance ;;
+  ablation)           run_ablation ;;
+  diamorphine10)      run_diamorphine_10trials ;;
+  watchdog10)         run_watchdog_10trials ;;
+  tracee_kovid)       run_tracee_and_kovid ;;
+  kovid10)            run_kovid_10trials ;;
+  fp_maintenance)     run_fp_and_maintenance ;;
+  r7_rolling_update)  run_r7_rolling_update ;;
   all)
     run_ablation
     run_diamorphine_10trials
@@ -656,10 +698,11 @@ case "$STAGE" in
     run_tracee_and_kovid
     run_kovid_10trials
     run_fp_and_maintenance
+    run_r7_rolling_update
     rollback_worker03
     ;;
   *)
-    echo "Usage: $0 [all|ablation|diamorphine10|watchdog10|tracee_kovid|kovid10|fp_maintenance]" >&2
+    echo "Usage: $0 [all|ablation|diamorphine10|watchdog10|tracee_kovid|kovid10|fp_maintenance|r7_rolling_update]" >&2
     exit 1
     ;;
 esac

@@ -1472,3 +1472,109 @@ func TestR7_MaintenanceTargetBaselineRejectsInlineTamper(t *testing.T) {
 		t.Fatalf("N=5 matching target_baseline with AnomalyReasons: expected StatusCompromised, got %+v", resN5Anom[0])
 	}
 }
+
+type sensitivityCase struct {
+	name             string
+	epsilon          float64
+	thetaDelta       float64
+	expectCleanOK    bool // clean node under peak load EDyn=[800, 80000, 99] -> StatusOK
+	expectPVFS1Alert bool // single mutation of smallest plane PVFS[1] (w=0.15) -> StatusCompromised
+}
+
+func TestParameterSensitivitySweepAndMajorityVoteComparison(t *testing.T) {
+	cases := []sensitivityCase{
+		{name: "too_tight_eps_0.03", epsilon: 0.03, thetaDelta: 0.15, expectCleanOK: false, expectPVFS1Alert: true},
+		{name: "baseline_eps_0.08_theta_0.15", epsilon: 0.08, thetaDelta: 0.15, expectCleanOK: true, expectPVFS1Alert: true},
+		{name: "too_wide_eps_0.15", epsilon: 0.15, thetaDelta: 0.15, expectCleanOK: true, expectPVFS1Alert: false},
+		{name: "too_high_theta_0.20", epsilon: 0.08, thetaDelta: 0.20, expectCleanOK: true, expectPVFS1Alert: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testConfig()
+			cfg.Epsilon = tc.epsilon
+			cfg.ThetaDelta = tc.thetaDelta
+
+			// 1. Clean node under peak behavioral load EDyn=[800, 80000, 99]
+			peakCohort := makeCohortFingerprints(5, -1)
+			for i := range peakCohort {
+				peakCohort[i].EDyn = []float64{2.0, 1500.0, 15.0}
+			}
+			peakCohort[0].EDyn = []float64{800.0, 80000.0, 99.0}
+			resPeak := EvaluateCohort(peakCohort, nil, cfg)
+			gotCleanOK := resPeak[0].Status == StatusOK
+			if gotCleanOK != tc.expectCleanOK {
+				t.Fatalf("%s peak load: got Status=%d (cleanOK=%v), want cleanOK=%v (medDev=%.4f q=%.2f)",
+					tc.name, resPeak[0].Status, gotCleanOK, tc.expectCleanOK, resPeak[0].MedianDeviation, resPeak[0].QuorumRatio)
+			}
+
+			// 2. Single mutation of smallest static plane PVFS[1] (w=0.15)
+			pvfsCohort := makeCohortFingerprints(5, -1)
+			for i := range pvfsCohort {
+				pvfsCohort[i].EDyn = []float64{2.0, 1500.0, 15.0}
+			}
+			pvfsCohort[0].PVFS[1][0] ^= 0x55
+			resPVFS := EvaluateCohort(pvfsCohort, nil, cfg)
+			gotPVFSAlert := resPVFS[0].Status == StatusCompromised
+			if gotPVFSAlert != tc.expectPVFS1Alert {
+				t.Fatalf("%s PVFS[1] mutation: got Status=%d (alert=%v), want alert=%v (medDev=%.4f q=%.2f)",
+					tc.name, resPVFS[0].Status, gotPVFSAlert, tc.expectPVFS1Alert, resPVFS[0].MedianDeviation, resPVFS[0].QuorumRatio)
+			}
+		})
+	}
+
+	t.Run("WeightedSeverityRanking_vs_UnweightedMajorityVote", func(t *testing.T) {
+		base := makeCohortFingerprints(5, -1)
+		for i := range base {
+			base[i].EDyn = []float64{2.0, 1500.0, 15.0}
+		}
+
+		// Unweighted 4-plane voting (0.25 each): HText and PVFS[1] produce identical deviation 0.25.
+		unweightedCfg := testConfig()
+		unweightedCfg.StaticWeights = []float64{0.25, 0.25, 0.25, 0.25}
+
+		htextMut := append([]fingerprint.Fingerprint(nil), base...)
+		htextMut[0].HText = append([][]byte(nil), base[0].HText...)
+		htextMut[0].HText[0] = append([]byte(nil), base[0].HText[0]...)
+		htextMut[0].HText[0][0] ^= 0x55
+
+		pvfs1Mut := append([]fingerprint.Fingerprint(nil), base...)
+		pvfs1Mut[0].PVFS = append([][]byte(nil), base[0].PVFS...)
+		pvfs1Mut[0].PVFS[1] = append([]byte(nil), base[0].PVFS[1]...)
+		pvfs1Mut[0].PVFS[1][0] ^= 0x55
+
+		dUnwHText := EvaluateCohort(htextMut, nil, unweightedCfg)[0].MedianDeviation
+		dUnwPVFS1 := EvaluateCohort(pvfs1Mut, nil, unweightedCfg)[0].MedianDeviation
+		if math.Abs(dUnwHText-dUnwPVFS1) > 1e-9 {
+			t.Fatalf("expected unweighted plane voting to tie HText (%.4f) and PVFS[1] (%.4f)", dUnwHText, dUnwPVFS1)
+		}
+
+		// Weighted metric (3.5) strictly ranks risk: PVFS[1] (0.15) < PVFS[0] (0.20) < DTables (0.30) < HText (0.35) < Diamorphine (0.65).
+		wCfg := testConfig()
+		pvfs0Mut := append([]fingerprint.Fingerprint(nil), base...)
+		pvfs0Mut[0].PVFS = append([][]byte(nil), base[0].PVFS...)
+		pvfs0Mut[0].PVFS[0] = append([]byte(nil), base[0].PVFS[0]...)
+		pvfs0Mut[0].PVFS[0][0] ^= 0x55
+
+		dtablesMut := append([]fingerprint.Fingerprint(nil), base...)
+		dtablesMut[0].DTables = append([][]byte(nil), base[0].DTables...)
+		dtablesMut[0].DTables[0] = append([]byte(nil), base[0].DTables[0]...)
+		dtablesMut[0].DTables[0][0] ^= 0x55
+
+		diamMut := append([]fingerprint.Fingerprint(nil), htextMut...)
+		diamMut[0].DTables = append([][]byte(nil), base[0].DTables...)
+		diamMut[0].DTables[0] = append([]byte(nil), base[0].DTables[0]...)
+		diamMut[0].DTables[0][0] ^= 0x55
+
+		dPVFS1 := EvaluateCohort(pvfs1Mut, nil, wCfg)[0].MedianDeviation
+		dPVFS0 := EvaluateCohort(pvfs0Mut, nil, wCfg)[0].MedianDeviation
+		dDTables := EvaluateCohort(dtablesMut, nil, wCfg)[0].MedianDeviation
+		dHText := EvaluateCohort(htextMut, nil, wCfg)[0].MedianDeviation
+		dDiam := EvaluateCohort(diamMut, nil, wCfg)[0].MedianDeviation
+
+		if !(dPVFS1 < dPVFS0 && dPVFS0 < dDTables && dDTables < dHText && dHText < dDiam) {
+			t.Fatalf("expected strict monotonic severity ranking PVFS1(%.2f) < PVFS0(%.2f) < DTables(%.2f) < HText(%.2f) < Diamorphine(%.2f)",
+				dPVFS1, dPVFS0, dDTables, dHText, dDiam)
+		}
+	})
+}

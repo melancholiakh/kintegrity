@@ -330,6 +330,133 @@ def load_stage2_artifacts() -> dict:
         "kovid_live_attempt": kovid_live_attempt,
         "kovid_10trials": kovid_10trials,
         "live_fp_nf_tables_maintenance": live_fp_maint,
+        "live_r7_rolling_update": parse_live_r7_rolling_update(),
+    }
+
+
+def _parse_alert_totals(block: str) -> tuple[dict[str, int], dict[str, int]]:
+    crit: dict[str, int] = {}
+    warn: dict[str, int] = {}
+    pat = re.compile(r'^kintegrity_alerts_total\{node="([^"]+)",severity="([^"]+)"\}\s+(\d+)')
+    for line in block.splitlines():
+        m = pat.match(line.strip())
+        if not m:
+            continue
+        node, sev, val = m.group(1), m.group(2), int(m.group(3))
+        if sev == "CRITICAL":
+            crit[node] = val
+        elif sev == "WARNING":
+            warn[node] = val
+    return crit, warn
+
+
+def _extract_block(text: str, marker: str) -> str:
+    idx = text.rfind(marker)
+    if idx == -1:
+        return ""
+    rest = text[idx + len(marker):]
+    lines = []
+    for line in rest.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.startswith("---") or s.startswith("###") or s.startswith("END_UTC=") or s.startswith("PHASE_B_") or s.startswith("MAINT_"):
+            if lines:
+                break
+            continue
+        lines.append(s)
+    return "\n".join(lines)
+
+
+def parse_live_r7_rolling_update() -> dict:
+    r7_path = os.path.join(RAW_DIR, "live_r7_rolling_update.txt")
+    with open(r7_path, encoding="utf-8-sig") as f:
+        txt = f.read()
+
+    parts = txt.split("### PHASE B:")
+    if len(parts) < 2:
+        raise ValueError("live_r7_rolling_update.txt missing '### PHASE B:' section")
+    phase_a_txt, phase_b_txt = parts[0], "### PHASE B:" + parts[1]
+
+    # Phase A
+    a_before_c, _ = _parse_alert_totals(_extract_block(phase_a_txt, "--- ALERTS_BEFORE ---"))
+    a_after_c, _ = _parse_alert_totals(_extract_block(phase_a_txt, "--- ALERTS_AFTER ---"))
+    clean_nodes_new_alerts = sum(
+        a_after_c.get(n, 0) - a_before_c.get(n, 0)
+        for n in ("worker-01", "worker-02", "worker-04", "worker-05")
+    )
+    rogue_new_alerts = a_after_c.get("worker-03", 0) - a_before_c.get("worker-03", 0)
+
+    rogue_json = json.loads(_extract_block(phase_a_txt, "--- STATUS_ROGUE_WORKER03_IPIP ---").splitlines()[0])
+    cohort_id = next(iter(rogue_json.keys()))
+    rogue_item = next(x for x in rogue_json[cohort_id] if x["NodeName"] == "worker-03")
+
+    tb_http = 200 if ("MAINT_OPEN_WITH_TARGET=" in phase_a_txt and "HTTP=200" in phase_a_txt.split("MAINT_OPEN_WITH_TARGET=")[1][:200]) else 0
+    promote_m = re.search(r"MAINT_CLOSE_PROMOTE=(\{[^\n]+\})\s*\n?\s*HTTP=(\d+)", phase_a_txt)
+    promote_json = json.loads(promote_m.group(1)) if promote_m else {}
+    promote_http = int(promote_m.group(2)) if promote_m else 0
+
+    post_json = json.loads(_extract_block(phase_a_txt, "--- STATUS_POST_PROMOTION ---").splitlines()[0])
+    post_nodes = next(iter(post_json.values()))
+    final_clean_a = sum(1 for x in post_nodes if x.get("Status") == 0 and x.get("IntegrityValid") is True)
+
+    # Phase B
+    kver_m = re.search(r"\(([^()\s]+)\s*->\s*([^()\s]+)\)", phase_b_txt)
+    from_kernel = kver_m.group(1) if kver_m else "6.8.0-149-generic"
+    to_kernel = kver_m.group(2) if kver_m else "6.8.0-151-generic"
+
+    fref_m = re.search(r"BASELINE_COHORT_NEW_RESP=\{[^\n]+\}\s*\n?\s*HTTP=(\d+)", phase_b_txt)
+    fref_http = int(fref_m.group(1)) if fref_m else 0
+
+    b_before_c, b_before_w = _parse_alert_totals(_extract_block(phase_b_txt, "--- PHASE_B_ALERTS_BEFORE ---"))
+    b_after_c, b_after_w = _parse_alert_totals(_extract_block(phase_b_txt, "--- PHASE_B_ALERTS_AFTER ---"))
+    crit_delta = sum(b_after_c.values()) - sum(b_before_c.values())
+    warn_delta = sum(b_after_w.values()) - sum(b_before_w.values())
+
+    # Find last valid JSON line after --- PHASE_B_FINAL_5_OF_5_VERIFIED ---
+    final_json = None
+    for blk in reversed(phase_b_txt.split("--- PHASE_B_FINAL_5_OF_5_VERIFIED ---")[1:]):
+        for line in blk.splitlines():
+            ls = line.strip()
+            if ls.startswith("{"):
+                final_json = json.loads(ls)
+                break
+        if final_json is not None:
+            break
+    if final_json is None:
+        raise ValueError("No valid JSON found in PHASE_B_FINAL_5_OF_5_VERIFIED")
+
+    new_cohort_id = next(iter(final_json.keys()))
+    final_nodes = final_json[new_cohort_id]
+    final_clean_b = sum(1 for x in final_nodes if x.get("Status") == 0 and x.get("IntegrityValid") is True)
+    min_q = min(float(x.get("QuorumRatio", 0.0)) for x in final_nodes)
+    med_devs = [float(x.get("MedianDeviation", 0.0)) for x in final_nodes]
+
+    return {
+        "phase_a_in_cohort": {
+            "cohort_id": cohort_id,
+            "target_baseline_http": tb_http,
+            "promote_baseline_http": promote_http,
+            "promoted_cohorts": promote_json.get("promoted_cohorts", []),
+            "clean_nodes_new_alerts": clean_nodes_new_alerts,
+            "rogue_node": "worker-03",
+            "rogue_status": int(rogue_item["Status"]),
+            "rogue_delta_i": round(float(rogue_item["MedianDeviation"]), 4),
+            "rogue_new_alerts": rogue_new_alerts,
+            "rogue_reason": str(rogue_item["Reason"]),
+            "final_clean_count": final_clean_a,
+        },
+        "phase_b_kernel_reboot": {
+            "from_kernel": from_kernel,
+            "to_kernel": to_kernel,
+            "new_cohort_id": new_cohort_id,
+            "fref_registered_http": fref_http,
+            "transitional_critical_alerts_delta": crit_delta,
+            "transitional_warning_alerts_delta": warn_delta,
+            "final_clean_count": final_clean_b,
+            "final_quorum_ratio": round(min_q, 2),
+            "final_median_delta_range": [round(min(med_devs), 5), round(max(med_devs), 5)],
+        },
     }
 
 

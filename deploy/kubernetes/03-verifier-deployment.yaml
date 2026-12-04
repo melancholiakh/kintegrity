@@ -33,10 +33,11 @@ spec:
           effect: NoSchedule
       containers:
         - name: verifier
-          image: ghcr.io/melancholiakh/kintegrity-verifier:v1.1.0
+          image: ghcr.io/melancholiakh/kintegrity-verifier:v1.1.1
           args:
             - --grpc-addr=:8443
             - --metrics-addr=:9090
+            - --admin-addr=127.0.0.1:9091
             - --period=5s
             - --warmup=15s
             - --suppress=60s

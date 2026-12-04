@@ -25,6 +25,30 @@ import (
 
 const maxPendingEvents = 4096
 
+// requiredBPFPrograms перелічує eBPF-програми, без яких агент не може гарантувати
+// повноту зрізу та перехоплення базової телеметрії.
+var requiredBPFPrograms = []string{
+	"collect_kernel_snapshot",
+	"trace_module_load",
+	"trace_sys_enter_bpf",
+}
+
+// validateRequiredPrograms перевіряє наявність усіх обов’язкових програм у завантаженій колекції.
+// Повертає помилку з переліком відсутніх символів; опціональні програми
+// ("trace_module_free", "audit_kernel_load_data") не перевіряються як обов’язкові.
+func validateRequiredPrograms(progs map[string]*ebpf.Program) error {
+	var missing []string
+	for _, name := range requiredBPFPrograms {
+		if progs == nil || progs[name] == nil {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("missing required eBPF program(s): %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
 type managedLink interface {
 	Info() (*link.Info, error)
 	Close() error
@@ -109,6 +133,10 @@ func NewLinuxCollector(cfg Config) (*LinuxCollector, error) {
 		return nil, cause
 	}
 
+	if err := validateRequiredPrograms(coll.Programs); err != nil {
+		return cleanupOnErr(err)
+	}
+
 	anchorMap, ok := coll.Maps["kernel_anchors"]
 	if !ok {
 		return cleanupOnErr(errors.New("missing eBPF map kernel_anchors"))
@@ -156,7 +184,8 @@ func NewLinuxCollector(cfg Config) (*LinuxCollector, error) {
 		attached = append(attached, attachedLink{name: name, link: l, programID: progID})
 	}
 
-	if tpMod, ok := coll.Programs["trace_module_load"]; ok {
+	tpMod := coll.Programs["trace_module_load"]
+	{
 		l, err := link.Tracepoint("module", "module_load", tpMod, nil)
 		if err != nil {
 			closeLinks()
@@ -174,7 +203,8 @@ func NewLinuxCollector(cfg Config) (*LinuxCollector, error) {
 		attach("tp/module/module_free", l)
 		hasModFree = true
 	}
-	if tpBPF, ok := coll.Programs["trace_sys_enter_bpf"]; ok {
+	tpBPF := coll.Programs["trace_sys_enter_bpf"]
+	{
 		l, err := link.Tracepoint("syscalls", "sys_enter_bpf", tpBPF, nil)
 		if err != nil {
 			closeLinks()

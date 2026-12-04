@@ -2,7 +2,7 @@ SHELL := /bin/bash
 ARCH ?= $(shell uname -m | sed 's/x86_64/x86/; s/aarch64/arm64/')
 CLANG ?= clang
 BPFTOOL ?= bpftool
-IMAGE_TAG ?= v1.1.0
+IMAGE_TAG ?= v1.1.1
 
 .PHONY: all proto vmlinux bpf build test bench docker clean
 

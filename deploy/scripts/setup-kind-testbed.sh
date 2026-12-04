@@ -35,8 +35,8 @@ fi
 
 if command -v kind >/dev/null 2>&1 && kind get clusters | grep -qx "kintegrity"; then
   echo "[3/5] Loading images into kind cluster 'kintegrity'..."
-  kind load docker-image ghcr.io/melancholiakh/kintegrity-agent:v1.1.0 --name kintegrity
-  kind load docker-image ghcr.io/melancholiakh/kintegrity-verifier:v1.1.0 --name kintegrity
+  kind load docker-image ghcr.io/melancholiakh/kintegrity-agent:v1.1.1 --name kintegrity
+  kind load docker-image ghcr.io/melancholiakh/kintegrity-verifier:v1.1.1 --name kintegrity
 fi
 
 echo "[4/5] Applying Kubernetes Namespace, RBAC, and Verifier mTLS Secret..."
