@@ -2747,3 +2747,112 @@ func TestMaintenanceSuppressesRebootClockSkewAlertButBlocksQuorum(t *testing.T) 
 		t.Fatalf("expected 1 CRITICAL alert for bad HMAC during maintenance, got count=%d last=%+v", alertCountAfterBad, lastAlert)
 	}
 }
+
+func TestPromoteBaselineWithTargetBaselineWithoutPriorFRef(t *testing.T) {
+	keys := KeyStore{NodeKeys: map[string][]byte{
+		"w1": []byte("w1-secret-key-0123456789abcdefgh"),
+		"w2": []byte("w2-secret-key-0123456789abcdefgh"),
+		"w3": []byte("w3-secret-key-0123456789abcdefgh"),
+	}}
+	cfg := verifier.Config{
+		StaticWeights: []float64{0.35, 0.30, 0.20, 0.15},
+		BehavWeights:  []float64{0.02, 0.02, 0.01},
+		MaxDynSpread:  []float64{100.0, 10000.0, 100.0},
+		Epsilon:       0.08,
+		ThetaDelta:    0.15,
+		MaxJitterMs:   2500,
+		MinEntropy:    0.15,
+	}
+	srv := NewServer(cfg, 5*time.Second, keys, 60*time.Second, nil, nil)
+
+	// Seed clean 3-node cohort WITHOUT registering F_ref in s.baselines.
+	t0 := time.Now()
+	var cohortID string
+	for idx, n := range []string{"w1", "w2", "w3"} {
+		rep := buildNodePayload(n, 0xffffffff81000000, false, 1, keys.NodeKeys[n])
+		rep.Fingerprint.EDyn = []float64{2.0 + float64(idx)*0.1, 1500.0, 15.0}
+		rep.Fingerprint.TimestampMs = uint64(t0.UnixMilli())
+		rep.HMACSignature = agent.ComputeReportHMAC(rep.Fingerprint, 1, keys.NodeKeys[n])
+		cohortID = rep.Fingerprint.CohortID
+		if res, ok := srv.ingestReport(context.Background(), rep, t0); !ok || len(res) == 0 {
+			t.Fatalf("expected initial report for %s accepted", n)
+		}
+	}
+	srv.mu.Lock()
+	if _, hasBaseline := srv.baselines[cohortID]; hasBaseline {
+		srv.mu.Unlock()
+		t.Fatalf("expected no prior F_ref in s.baselines for %s", cohortID)
+	}
+	srv.mu.Unlock()
+
+	// Open maintenance with target_baseline (different HText[0][0]).
+	targetRep := buildNodePayload("target", 0xffffffff81000000, false, 1, keys.NodeKeys["w1"])
+	targetRep.Fingerprint.HText[0][0] ^= 0x55
+	openReq, err := json.Marshal(maintenanceRequest{
+		DurationS:      600,
+		TargetBaseline: &targetRep.Fingerprint,
+	})
+	if err != nil {
+		t.Fatalf("marshal maintenanceRequest: %v", err)
+	}
+	openRec := httptest.NewRecorder()
+	srv.AdminHandler().ServeHTTP(openRec, httptest.NewRequest(http.MethodPost, "/api/v1/maintenance", bytes.NewReader(openReq)))
+	if openRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK opening maintenance, got %d: %s", openRec.Code, openRec.Body.String())
+	}
+
+	// Sub-scenario 1: 3/3 nodes stay on old fingerprint (unchanged clean nodes, StatusOK, but != target_baseline) -> 409 Conflict.
+	t1 := t0.Add(5 * time.Second)
+	for idx, n := range []string{"w1", "w2", "w3"} {
+		rep := buildNodePayload(n, 0xffffffff81000000, false, 2, keys.NodeKeys[n])
+		rep.Fingerprint.EDyn = []float64{2.1 + float64(idx)*0.1, 1500.0, 15.0}
+		rep.Fingerprint.TimestampMs = uint64(t1.UnixMilli())
+		rep.HMACSignature = agent.ComputeReportHMAC(rep.Fingerprint, 2, keys.NodeKeys[n])
+		srv.ingestReport(context.Background(), rep, t1)
+	}
+	closeRec1 := httptest.NewRecorder()
+	srv.AdminHandler().ServeHTTP(closeRec1, httptest.NewRequest(http.MethodPost, "/api/v1/maintenance", strings.NewReader(`{"duration_s":0,"promote_baseline":true}`)))
+	if closeRec1.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict when nodes stayed on old fingerprint, got %d: %s", closeRec1.Code, closeRec1.Body.String())
+	}
+	srv.mu.Lock()
+	_, stillNoBaseline := srv.baselines[cohortID]
+	untilZero1 := srv.maintenanceUntil.IsZero()
+	srv.mu.Unlock()
+	if stillNoBaseline || untilZero1 {
+		t.Fatalf("expected s.baselines[%s] absent and maintenanceUntil active after 409, got hasBaseline=%v untilZero=%v", cohortID, stillNoBaseline, untilZero1)
+	}
+
+	// Sub-scenario 2: 3/3 nodes transition to target_baseline -> 200 OK, promoted_cohorts == [cohortID], s.baselines[cohortID] matches target_baseline.
+	t2 := t1.Add(5 * time.Second)
+	for idx, n := range []string{"w1", "w2", "w3"} {
+		rep := buildNodePayload(n, 0xffffffff81000000, false, 3, keys.NodeKeys[n])
+		rep.Fingerprint.HText[0][0] ^= 0x55
+		rep.Fingerprint.EDyn = []float64{2.2 + float64(idx)*0.1, 1500.0, 15.0}
+		rep.Fingerprint.TimestampMs = uint64(t2.UnixMilli())
+		rep.HMACSignature = agent.ComputeReportHMAC(rep.Fingerprint, 3, keys.NodeKeys[n])
+		srv.ingestReport(context.Background(), rep, t2)
+	}
+	closeRec2 := httptest.NewRecorder()
+	srv.AdminHandler().ServeHTTP(closeRec2, httptest.NewRequest(http.MethodPost, "/api/v1/maintenance", strings.NewReader(`{"duration_s":0,"promote_baseline":true}`)))
+	if closeRec2.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK when 3/3 nodes match target_baseline, got %d: %s", closeRec2.Code, closeRec2.Body.String())
+	}
+	var resp maintenanceResponse
+	if err := json.Unmarshal(closeRec2.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal maintenanceResponse: %v", err)
+	}
+	if len(resp.PromotedCohorts) != 1 || resp.PromotedCohorts[0] != cohortID {
+		t.Fatalf("expected promoted_cohorts == [%s], got %+v", cohortID, resp.PromotedCohorts)
+	}
+	srv.mu.Lock()
+	promotedFP, hasPromoted := srv.baselines[cohortID]
+	untilZero2 := srv.maintenanceUntil.IsZero()
+	srv.mu.Unlock()
+	if !hasPromoted || promotedFP.HText[0][0] != targetRep.Fingerprint.HText[0][0] {
+		t.Fatalf("expected s.baselines[%s] promoted to target_baseline (0x%x), got has=%v fp=%+v", cohortID, targetRep.Fingerprint.HText[0][0], hasPromoted, promotedFP)
+	}
+	if !untilZero2 {
+		t.Fatalf("expected maintenanceUntil cleared after 200 OK promotion")
+	}
+}

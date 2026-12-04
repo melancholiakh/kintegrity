@@ -369,33 +369,33 @@
   "scaling": [
     {
       "nodes": 3,
-      "cycle_ms_go": 0.0026
+      "cycle_ms_go": 0.0025
     },
     {
       "nodes": 6,
-      "cycle_ms_go": 0.012
+      "cycle_ms_go": 0.0118
     },
     {
       "nodes": 12,
-      "cycle_ms_go": 0.051
+      "cycle_ms_go": 0.0502
     },
     {
       "nodes": 24,
-      "cycle_ms_go": 0.2127
+      "cycle_ms_go": 0.208
     },
     {
       "nodes": 36,
-      "cycle_ms_go": 0.4812
+      "cycle_ms_go": 0.4743
     },
     {
       "nodes": 50,
-      "cycle_ms_go": 0.9445
+      "cycle_ms_go": 0.9276
     }
   ],
   "fingerprint_benchmark": {
     "events": 416,
-    "ns_per_op": 236164.0,
-    "ms_per_op": 0.2362
+    "ns_per_op": 228586.0,
+    "ms_per_op": 0.2286
   },
   "tools_comparison": [
     {
@@ -406,7 +406,7 @@
       "dkom_detection": "Так (module_load/free + sysfs)",
       "kaslr_resilient": true,
       "cross_node": true,
-      "live_eval": "Стенд: 10/10 Diamorphine (0,344 с), 10/10 KoviD (0,355 с), абляція B (5,92 с), 5,0 год (25,0 вузло-год) (0 FP); 120 Go-сценаріїв"
+      "live_eval": "Стенд: 10/10 Diamorphine (0,344 с), 10/10 KoviD (0,355 с), абляція B (5,92 с), 5,0 год / 25,0 вузло-год (0 FP); 120 Go-сценаріїв"
     },
     {
       "tool": "LKRG (Openwall)",

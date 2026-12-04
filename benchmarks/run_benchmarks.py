@@ -747,7 +747,7 @@ def run_all() -> dict:
     d10_med_ua = f"{d10['median_s']:.3f}".replace(".", ",")
     ab_b_lat_ua = f"{ab_b['latency_s']:.2f}".replace(".", ",") if ab_b["latency_s"] is not None else "—"
     soak_lbl = (
-        f"{fp_m['soak_hours']:.1f} год ({fp_m['soak_node_hours']:.1f} вузло-год)".replace(".", ",")
+        f"{fp_m['soak_hours']:.1f} год / {fp_m['soak_node_hours']:.1f} вузло-год".replace(".", ",")
         if fp_m["soak_seconds"] >= 3600
         else f"{fp_m['soak_seconds']} с"
     )

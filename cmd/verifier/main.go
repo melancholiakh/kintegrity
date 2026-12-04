@@ -1138,8 +1138,15 @@ func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {
 	var promotedCohorts []string
 	if req.DurationS == 0 && req.PromoteBaseline {
 		deadline := s.period + time.Duration(s.cfg.MaxJitterMs)*time.Millisecond
-		cohortIDs := make([]string, 0, len(s.baselines))
+		cohortSet := make(map[string]struct{}, len(s.baselines)+len(s.maintenanceTargets))
 		for cid := range s.baselines {
+			cohortSet[cid] = struct{}{}
+		}
+		for cid := range s.maintenanceTargets {
+			cohortSet[cid] = struct{}{}
+		}
+		cohortIDs := make([]string, 0, len(cohortSet))
+		for cid := range cohortSet {
 			cohortIDs = append(cohortIDs, cid)
 		}
 		sort.Strings(cohortIDs)
@@ -1164,10 +1171,15 @@ func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {
 			sort.Strings(activeNames)
 			validCohort := true
 			activeFPs := make([]fingerprint.Fingerprint, 0, len(activeNames))
+			target := s.maintenanceTargets[cid]
 			for _, nodeName := range activeNames {
 				fp := cohortNodes[nodeName]
 				lr, hasLatest := latestByNode[nodeName]
 				if !hasLatest || lr.Status != verifier.StatusOK || len(fp.AnomalyReasons) > 0 || !verifier.HasValidDigestSchema(fp) {
+					validCohort = false
+					break
+				}
+				if target != nil && verifier.PairwiseDistance(fp, *target, s.cfg) > s.cfg.Epsilon {
 					validCohort = false
 					break
 				}
