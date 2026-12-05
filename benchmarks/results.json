@@ -231,7 +231,7 @@
         "clean_nodes_new_alerts": 0,
         "rogue_node": "worker-03",
         "rogue_status": 1,
-        "rogue_delta_i": 0.3003,
+        "rogue_delta_i": 0.3016,
         "rogue_new_alerts": 5,
         "rogue_reason": "node deviated from declared maintenance target_baseline",
         "final_clean_count": 5
@@ -241,13 +241,13 @@
         "to_kernel": "6.8.0-151-generic",
         "new_cohort_id": "cohort-00535459d74b",
         "fref_registered_http": 201,
-        "transitional_critical_alerts_delta": 66,
-        "transitional_warning_alerts_delta": 7,
+        "transitional_critical_alerts_delta": 4,
+        "transitional_warning_alerts_delta": 29,
         "final_clean_count": 5,
         "final_quorum_ratio": 1.0,
         "final_median_delta_range": [
-          0.00062,
-          0.00263
+          0.00036,
+          0.00285
         ]
       }
     }
@@ -369,33 +369,33 @@
   "scaling": [
     {
       "nodes": 3,
-      "cycle_ms_go": 0.0025
+      "cycle_ms_go": 0.0026
     },
     {
       "nodes": 6,
-      "cycle_ms_go": 0.0118
+      "cycle_ms_go": 0.0124
     },
     {
       "nodes": 12,
-      "cycle_ms_go": 0.0502
+      "cycle_ms_go": 0.0508
     },
     {
       "nodes": 24,
-      "cycle_ms_go": 0.208
+      "cycle_ms_go": 0.2098
     },
     {
       "nodes": 36,
-      "cycle_ms_go": 0.4743
+      "cycle_ms_go": 0.4801
     },
     {
       "nodes": 50,
-      "cycle_ms_go": 0.9276
+      "cycle_ms_go": 0.9353
     }
   ],
   "fingerprint_benchmark": {
     "events": 416,
-    "ns_per_op": 228586.0,
-    "ms_per_op": 0.2286
+    "ns_per_op": 233271.0,
+    "ms_per_op": 0.2333
   },
   "tools_comparison": [
     {
