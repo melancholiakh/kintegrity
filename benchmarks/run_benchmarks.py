@@ -405,8 +405,9 @@ def parse_live_r7_rolling_update() -> dict:
     from_kernel = kver_m.group(1) if kver_m else "6.8.0-149-generic"
     to_kernel = kver_m.group(2) if kver_m else "6.8.0-151-generic"
 
-    fref_m = re.search(r"BASELINE_COHORT_NEW_RESP=\{[^\n]+\}\s*\n?\s*HTTP=(\d+)", phase_b_txt)
-    fref_http = int(fref_m.group(1)) if fref_m else 0
+    fref_m = re.search(r"BASELINE_COHORT_NEW_RESP=(\{[^\n]+\})\s*\n?\s*HTTP=(\d+)", phase_b_txt)
+    fref_registered_cohort = json.loads(fref_m.group(1)).get("cohort", "") if fref_m else ""
+    fref_http = int(fref_m.group(2)) if fref_m else 0
 
     b_before_c, b_before_w = _parse_alert_totals(_extract_block(phase_b_txt, "--- PHASE_B_ALERTS_BEFORE ---"))
     b_after_c, b_after_w = _parse_alert_totals(_extract_block(phase_b_txt, "--- PHASE_B_ALERTS_AFTER ---"))
@@ -427,6 +428,8 @@ def parse_live_r7_rolling_update() -> dict:
         raise ValueError("No valid JSON found in PHASE_B_FINAL_5_OF_5_VERIFIED")
 
     new_cohort_id = next(iter(final_json.keys()))
+    if fref_registered_cohort and fref_registered_cohort != new_cohort_id:
+        raise ValueError(f"BASELINE_COHORT_NEW_RESP cohort {fref_registered_cohort!r} != {new_cohort_id!r}")
     final_nodes = final_json[new_cohort_id]
     final_clean_b = sum(1 for x in final_nodes if x.get("Status") == 0 and x.get("IntegrityValid") is True)
     min_q = min(float(x.get("QuorumRatio", 0.0)) for x in final_nodes)
@@ -450,6 +453,7 @@ def parse_live_r7_rolling_update() -> dict:
             "from_kernel": from_kernel,
             "to_kernel": to_kernel,
             "new_cohort_id": new_cohort_id,
+            "fref_registered_cohort": fref_registered_cohort,
             "fref_registered_http": fref_http,
             "transitional_critical_alerts_delta": crit_delta,
             "transitional_warning_alerts_delta": warn_delta,

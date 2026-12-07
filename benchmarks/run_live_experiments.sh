@@ -733,7 +733,7 @@ run_r7_rolling_update() {
       ssh_cp "sudo kubectl uncordon $w >/dev/null && sudo kubectl -n kintegrity-system rollout restart ds/kintegrity-agent-$w >/dev/null && sudo kubectl -n kintegrity-system rollout status ds/kintegrity-agent-$w --timeout=90s >/dev/null"
       sleep 12
       if [ "$w" = "worker-01" ]; then
-        ssh_cp 'sudo kubectl -n kintegrity-system port-forward deploy/kintegrity-verifier 19091:9091 >/dev/null 2>&1 & PF=$!; sleep 1.5; curl -s "http://127.0.0.1:19091/api/v1/fingerprint?node=worker-01" > /tmp/fp_6_8_0_151.json; echo -n "BASELINE_COHORT_NEW_RESP="; curl -s -w " HTTP=%{http_code}\n" -X POST -H "Content-Type: application/json" -d @/tmp/fp_6_8_0_151.json http://127.0.0.1:19091/api/v1/baseline; kill $PF 2>/dev/null || true'
+        ssh_cp 'sudo kubectl -n kintegrity-system port-forward deploy/kintegrity-verifier 19091:9091 >/dev/null 2>&1 & PF=$!; sleep 1.5; for i in $(seq 1 24); do curl -s "http://127.0.0.1:19091/api/v1/fingerprint?node=worker-01" > /tmp/fp_6_8_0_151.json; if python3 -c "import json,sys; d=json.load(open(\"/tmp/fp_6_8_0_151.json\")); cid=d.get(\"cohort_id\",\"\"); sys.exit(0 if cid and cid != \"cohort-68eaadd44bdc\" else 1)" 2>/dev/null; then break; fi; sleep 3; done; echo -n "BASELINE_COHORT_NEW_RESP="; curl -s -w " HTTP=%{http_code}\n" -X POST -H "Content-Type: application/json" -d @/tmp/fp_6_8_0_151.json http://127.0.0.1:19091/api/v1/baseline; kill $PF 2>/dev/null || true'
       fi
     done
 
