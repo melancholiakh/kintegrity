@@ -459,21 +459,23 @@ run_tracee_and_kovid() {
   ssh_w3 "sudo rm -rf /opt/tracee /tmp/tracee /tmp/tracee-extract && mkdir -p /tmp/tracee-extract && tar -xzf /tmp/tracee-x86_64.v0.24.1.tar.gz -C /tmp/tracee-extract && sudo mv /tmp/tracee-extract/dist /opt/tracee && sudo mkdir -p /tmp/tracee/out && sudo chmod 777 /tmp/tracee /tmp/tracee/out"
 
   # 1 & 2. Tracee diamorphine.ko checks (only if diamorphine.ko is staged in /tmp/artifacts)
+  local tracee_cmd="sudo timeout -s INT 35s stdbuf -oL /opt/tracee/tracee-static --output json --events hidden_kernel_module,hooked_syscall,ftrace_hook,module_load,do_init_module"
   if ssh_cp "test -f /tmp/artifacts/diamorphine.ko"; then
     {
-      echo "### TRACEE LIVE INJECTION (diamorphine.ko on Linux $(ssh_w3 'uname -r')) ###"
+      echo "### TRACEE LIVE INJECTION (diamorphine.ko on Linux $(ssh_w3 'uname -r'), with ftrace_hook) ###"
+      echo "TRACEE_CMD=${tracee_cmd}"
       echo "START_UTC=$(ssh_w3 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ')"
     } > "$tracee_out"
 
-    ssh_w3 "sudo timeout 18s /opt/tracee/tracee-static --output json --events hidden_kernel_module,hooked_syscall,module_load,do_init_module > /tmp/tracee_live.log 2>&1 & TP=\$!; sleep 5; echo INJECT_UTC=\$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ); sudo insmod /tmp/diamorphine.ko; wait \$TP || true; cat /tmp/tracee_live.log" >> "$tracee_out"
+    ssh_w3 "${tracee_cmd} > /tmp/tracee_live.log 2>&1 & TP=\$!; sleep 12; echo INJECT_UTC=\$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ); sudo insmod /tmp/diamorphine.ko; wait \$TP || true; cat /tmp/tracee_live.log" >> "$tracee_out"
 
     # 2. Tracee pre-loaded diamorphine.ko
     {
       echo ""
-      echo "### TRACEE PRE-LOADED (diamorphine.ko already hidden before Tracee start) ###"
+      echo "### TRACEE PRE-LOADED (diamorphine.ko already hidden before Tracee start, with ftrace_hook) ###"
       echo "START_UTC=$(ssh_w3 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ')"
     } >> "$tracee_out"
-    ssh_w3 "sudo timeout 16s /opt/tracee/tracee-static --output json --events hidden_kernel_module,hooked_syscall,module_load,do_init_module 2>&1 || true" >> "$tracee_out"
+    ssh_w3 "sudo timeout -s INT 25s stdbuf -oL /opt/tracee/tracee-static --output json --events hidden_kernel_module,hooked_syscall,ftrace_hook,module_load,do_init_module 2>&1 || true" >> "$tracee_out"
 
     # 3. KoviD live insmod + kintegrity + Tracee check
     rollback_worker03
@@ -488,10 +490,11 @@ run_tracee_and_kovid() {
 
   {
     echo "### KOVID LIVE TEST ON worker-03 (Linux $(ssh_w3 'uname -r')) ###"
-    ssh_w3 "sudo timeout 18s /opt/tracee/tracee-static --output json --events hidden_kernel_module,hooked_syscall,module_load,do_init_module > /tmp/tracee_kovid.log 2>&1 & TP=\$!; sleep 5; echo INJECT_UTC=\$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ); set +e; sudo insmod /tmp/kovid.ko; echo INSMOD_RC=\$?; set -e; echo LSMOD_KOVID=\$(lsmod | grep -c kovid || true); echo TAINTED=\$(cat /proc/sys/kernel/tainted); wait \$TP || true"
+    echo "TRACEE_CMD=${tracee_cmd}"
+    ssh_w3 "${tracee_cmd} > /tmp/tracee_kovid.log 2>&1 & TP=\$!; sleep 12; echo INJECT_UTC=\$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ); set +e; sudo insmod /tmp/kovid.ko; echo INSMOD_RC=\$?; set -e; echo LSMOD_KOVID=\$(lsmod | grep -c kovid || true); echo TAINTED=\$(cat /proc/sys/kernel/tainted); wait \$TP || true"
     sleep 12
     echo "=== KINTEGRITY VERIFIER ALERTS ==="
-    ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | grep '\"node\":\"worker-03\"' | tail -n 10"
+    ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | grep '\"node\":\"worker-03\"'"
     echo "=== KINTEGRITY STATUS ==="
     fetch_status_json
     echo ""
@@ -502,6 +505,11 @@ run_tracee_and_kovid() {
     echo "=== KERNEL DMESG ON worker-03 ==="
     ssh_w3 "sudo dmesg | tail -n 50"
   } > "$kovid_out"
+  {
+    echo "### TRACEE KOVID LIVE RERUN (Linux $(ssh_w3 'uname -r'), with ftrace_hook) ###"
+    echo "TRACEE_CMD=${tracee_cmd}"
+    ssh_w3 "cat /tmp/tracee_kovid.log"
+  } > "$RAW_DIR/tracee_kovid_worker03.txt"
 }
 
 run_kovid_10trials() {
@@ -754,26 +762,121 @@ run_r7_rolling_update() {
   } > "$out"
 }
 
+run_ablation_5trials() {
+  echo "=== [1b/5] Quorum-Only Ablation 5-Trial Repeatability ==="
+  local out="$RAW_DIR/ablation_quorum_only_5trials.csv"
+  echo "trial,mode,preloaded,disable_async_trigger,eval_mode,node,status,delta_i,quorum_q,anomalous_components,latency_s" > "$out"
+  for n in worker-01 worker-02 worker-04 worker-05; do
+    set_agent_args "$n" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true"]'
+  done
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=quorum-only"]'
+  for trial in $(seq 1 5); do
+    rollback_worker03
+    pause_agent_w3
+    local since_line
+    since_line="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | wc -l")"
+    ssh_w3 "sudo insmod /tmp/diamorphine.ko"
+    set_agent_args "worker-03" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true","--disable-async-trigger=true"]'
+    resume_agent_w3
+    wait_w3_reported
+    sleep 6
+    local agent_start_line t0B stB fieldsB alertB latB
+    agent_start_line="$(ssh_cp "sudo kubectl -n kintegrity-system logs ds/kintegrity-agent-worker-03 | grep 'kintegrity-agent started' | tail -n1 || true")"
+    t0B="$("$PY_BIN" - "$agent_start_line" <<'PY'
+import datetime as dt, re, sys
+m = re.search(r'(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})', sys.argv[1])
+print(dt.datetime.strptime(m.group(1), "%Y/%m/%d %H:%M:%S").replace(tzinfo=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z") if m else "")
+PY
+)"
+    stB="$(fetch_status_json)"
+    fieldsB="$(parse_w3_status_csv_fields "$stB")"
+    alertB="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | tail -n +$((since_line+1)) | grep '\"node\":\"worker-03\"' | grep 'digest_mismatch\[HText\]' | head -n1 || true")"
+    latB="$("$PY_BIN" - "$t0B" "$alertB" <<'PY'
+import datetime as dt, json, sys
+def parse_ts(s):
+    s = s.strip().rstrip("Z")
+    if "." in s:
+        a, b = s.split(".", 1); s = f"{a}.{b[:6]}"
+    return dt.datetime.fromisoformat(s).replace(tzinfo=dt.timezone.utc)
+print("NA" if (not sys.argv[2].strip() or not sys.argv[1].strip()) else f'{(parse_ts(json.loads(sys.argv[2])["timestamp"]) - parse_ts(sys.argv[1])).total_seconds():.3f}')
+PY
+)"
+    echo "${trial},B_quorum_only_preloaded,true,true,quorum-only,worker-03,${fieldsB},${latB}" >> "$out"
+  done
+}
+
+run_chrony_soak_30m() {
+  echo "=== [5b/5] 30-Min Chrony NTP Workload Soak ==="
+  local out="$RAW_DIR/live_fp_chrony_workload_30m.txt"
+  local soak_s="${CHRONY_SOAK_SECONDS:-1800}"
+  wait_clean_cluster
+  ssh_cp "sudo kubectl create deployment soak-nginx --image=docker.io/library/nginx:alpine --replicas=2 >/dev/null 2>&1 || true"
+  ssh_cp "sudo kubectl expose deployment soak-nginx --port=80 --target-port=80 >/dev/null 2>&1 || true"
+  ssh_cp "sudo kubectl rollout status deployment/soak-nginx --timeout=90s >/dev/null 2>&1 || true"
+  local start_epoch soak_start metrics_before alerts_before ticks_before iter=0 http_reqs=0
+  start_epoch="$(ssh_cp 'date +%s')"
+  soak_start="$(ssh_cp 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ')"
+  metrics_before="$(fetch_metrics_txt)"
+  alerts_before="$(echo "$metrics_before" | awk '/^kintegrity_alerts_total\{/{s+=$NF} END{print s+0}')"
+  ticks_before="$(echo "$metrics_before" | awk '/^kintegrity_verify_cycle_duration_seconds_count/{print $NF+0}' | head -n1)"
+  {
+    echo "### CHRONY NTP + REALISTIC WORKLOAD SOAK (${soak_s}s) ###"
+    echo "SOAK_START_UTC=$soak_start TARGET_SECONDS=$soak_s ALERTS_BEFORE=$alerts_before TICKS_BEFORE=${ticks_before:-0}"
+  } > "$out"
+  while [ "$(($(ssh_cp 'date +%s') - start_epoch))" -lt "$soak_s" ]; do
+    iter=$((iter + 1))
+    ssh_cp "sudo kubectl run soak-load-${iter} --image=docker.io/rancher/mirrored-pause:3.6 --restart=Always >/dev/null 2>&1 || true"
+    local nginx_ip
+    nginx_ip="$(ssh_cp "sudo kubectl get svc soak-nginx -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true")"
+    if [ -n "$nginx_ip" ]; then
+      ssh_cp "for i in \$(seq 1 20); do curl -s -o /dev/null http://${nginx_ip}:80/ || true; done"
+      http_reqs=$((http_reqs + 20))
+    fi
+    ssh_w3 "sudo nft list ruleset >/dev/null 2>&1 || true"
+    sleep 25
+    ssh_cp "sudo kubectl delete pod soak-load-${iter} --ignore-not-found --wait=false >/dev/null 2>&1 || true"
+    sleep 5
+  done
+  local soak_end actual_s metrics_after alerts_after ticks_after dropped_after
+  soak_end="$(ssh_cp 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ')"
+  actual_s="$(($(ssh_cp 'date +%s') - start_epoch))"
+  metrics_after="$(fetch_metrics_txt)"
+  alerts_after="$(echo "$metrics_after" | awk '/^kintegrity_alerts_total\{/{s+=$NF} END{print s+0}')"
+  ticks_after="$(echo "$metrics_after" | awk '/^kintegrity_verify_cycle_duration_seconds_count/{print $NF+0}' | head -n1)"
+  dropped_after="$(echo "$metrics_after" | awk '/^kintegrity_k8s_events_dropped_total/{print $NF+0}' | head -n1)"
+  {
+    echo "SOAK_END_UTC=$soak_end ACTUAL_SECONDS=$actual_s ALERTS_AFTER=$alerts_after NEW_ALERTS=$((alerts_after - alerts_before)) TICKS_DELTA=$(( ${ticks_after:-0} - ${ticks_before:-0} )) EVENTS_DROPPED=${dropped_after:-0} POD_CHURN_ITERS=${iter} HTTP_REQUESTS=${http_reqs}"
+    echo "=== FINAL CLUSTER STATUS ==="
+    fetch_status_json
+  } >> "$out"
+  ssh_cp "sudo kubectl delete service soak-nginx --ignore-not-found >/dev/null 2>&1 || true"
+  ssh_cp "sudo kubectl delete deployment soak-nginx --ignore-not-found >/dev/null 2>&1 || true"
+}
+
 case "$STAGE" in
   ablation)           run_ablation ;;
+  ablation5)          run_ablation_5trials ;;
   diamorphine10)      run_diamorphine_10trials ;;
   watchdog10)         run_watchdog_10trials ;;
   tracee_kovid)       run_tracee_and_kovid ;;
   kovid10)            run_kovid_10trials ;;
   fp_maintenance)     run_fp_and_maintenance ;;
+  chrony_soak_30m)    run_chrony_soak_30m ;;
   r7_rolling_update)  run_r7_rolling_update ;;
   all)
     run_ablation
+    run_ablation_5trials
     run_diamorphine_10trials
-    run_watchdog_10trials
+    run_watchdog10trials
     run_tracee_and_kovid
-    run_kovid_10trials
+    run_kovid10trials
     run_fp_and_maintenance
+    run_chrony_soak_30m
     run_r7_rolling_update
     rollback_worker03
     ;;
   *)
-    echo "Usage: $0 [all|ablation|diamorphine10|watchdog10|tracee_kovid|kovid10|fp_maintenance|r7_rolling_update]" >&2
+    echo "Usage: $0 [all|ablation|ablation5|diamorphine10|watchdog10|tracee_kovid|kovid10|fp_maintenance|chrony_soak_30m|r7_rolling_update]" >&2
     exit 1
     ;;
 esac

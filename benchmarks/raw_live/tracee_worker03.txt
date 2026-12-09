@@ -1,4 +1,5 @@
 ### TRACEE LIVE INJECTION (diamorphine.ko on Linux 6.8.0-149-generic, with ftrace_hook) ###
+TRACEE_CMD=sudo timeout -s INT 35s stdbuf -oL /opt/tracee/tracee-static --output json --events hidden_kernel_module,hooked_syscall,ftrace_hook,module_load,do_init_module
 START_UTC=2026-12-09T09:50:00.960Z
 INJECT_UTC=2026-12-09T09:50:13.059Z
 {"level":"warn","ts":1796809801.3626633,"msg":"The tracee static can't load golang signatures. Skipping ..."}

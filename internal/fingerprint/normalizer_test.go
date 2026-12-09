@@ -899,3 +899,33 @@ func TestPreloadedHiddenModuleInModTreeDetected(t *testing.T) {
 		t.Fatal("expected preloaded mod_tree DKOM to mutate DTables digest")
 	}
 }
+
+func TestAllowSignedAutoloadDoesNotBypassSrcVersionMismatch(t *testing.T) {
+	base := uint64(0xffffffff81000000)
+	wl, wlSrc := ParseWhitelist("cilium@ABC123,overlay")
+	layClean := KernelLayout{
+		BaseAddr: base, EndAddr: base + 0x1400000, StaticBase: base,
+		ELFBuildID: "6.8.0-149", Arch: "amd64",
+		Modules:             []ModuleRange{{ID: "cilium", Base: 0xffffffffc0100000, Size: 0x10000, Signed: true, InSysfs: true, SrcVersion: "ABC123"}},
+		Whitelist:           wl,
+		WhitelistSrcVersion: wlSrc,
+		AllowSignedAutoload: true,
+	}
+	ev := []KernelTelemetryEvent{
+		{EventType: 2, Index: 0, Name: "cilium", PtrAddr: 0xffffffffc0100000},
+	}
+	fpClean := BuildFingerprint(layClean, ev, nil, 1)
+	if len(fpClean.AnomalyReasons) != 0 {
+		t.Fatalf("expected clean signed cilium with matching srcversion, got reasons=%v", fpClean.AnomalyReasons)
+	}
+
+	layMismatch := layClean
+	layMismatch.Modules = []ModuleRange{{ID: "cilium", Base: 0xffffffffc0100000, Size: 0x10000, Signed: true, InSysfs: true, SrcVersion: "BAD999"}}
+	fpMismatch := BuildFingerprint(layMismatch, ev, nil, 1)
+	if len(fpMismatch.AnomalyReasons) == 0 || !strings.Contains(strings.Join(fpMismatch.AnomalyReasons, ";"), "srcversion mismatch") {
+		t.Fatalf("expected srcversion mismatch reason even with AllowSignedAutoload=true, got %v", fpMismatch.AnomalyReasons)
+	}
+	if bytes.Equal(fpClean.DTables[0], fpMismatch.DTables[0]) {
+		t.Fatal("expected AllowSignedAutoload=true NOT to skip DTables hashing on srcversion mismatch")
+	}
+}

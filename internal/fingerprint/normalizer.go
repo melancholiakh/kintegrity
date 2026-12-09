@@ -669,6 +669,7 @@ func HashNamedModuleTable(tag string, entries []KernelTelemetryEvent, layout Ker
 		var norm NormalizedPointer
 		signedByte := byte(1)
 		inSysfsByte := byte(1)
+		srcMismatch := false
 		mod, hasMod := byID[ev.Name]
 		if hasMod {
 			if !mod.InSysfs {
@@ -679,6 +680,7 @@ func HashNamedModuleTable(tag string, entries []KernelTelemetryEvent, layout Ker
 				signedByte = 0
 				reasons = append(reasons, fmt.Sprintf("%s[%s]: unsigned out-of-tree kernel module (taint 'E')", tag, ev.Name))
 			} else if expected, pinned := layout.WhitelistSrcVersion[ev.Name]; pinned && expected != "" && !strings.EqualFold(mod.SrcVersion, expected) {
+				srcMismatch = true
 				reasons = append(reasons, fmt.Sprintf("%s[%s]: whitelisted module srcversion mismatch (got %q, want %q)", tag, ev.Name, mod.SrcVersion, expected))
 			}
 			if ev.PtrAddr >= mod.Base && ev.PtrAddr < mod.Base+mod.Size {
@@ -692,7 +694,7 @@ func HashNamedModuleTable(tag string, entries []KernelTelemetryEvent, layout Ker
 		if norm.Anomaly {
 			reasons = append(reasons, fmt.Sprintf("%s[%s]: pointer 0x%x outside _stext.._etext and known modules", tag, ev.Name, ev.PtrAddr))
 		}
-		if layout.AllowSignedAutoload && hasMod && mod.Signed && mod.InSysfs && !norm.Anomaly {
+		if layout.AllowSignedAutoload && hasMod && mod.Signed && mod.InSysfs && !norm.Anomaly && !srcMismatch {
 			continue
 		}
 		_, _ = h.Write([]byte(ev.Name))

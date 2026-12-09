@@ -154,6 +154,7 @@ def load_stage2_artifacts() -> dict:
     kovid_alert_dts: list[dt.datetime] = []
     kovid_deltas: list[float] = []
     kovid_tracee_events = 0
+    kovid_ftrace_hook_kovid_count = 0
     kovid_tracee_event_names: list[str] = []
     kovid_insmod_rc: int | None = None
     kovid_lsmod_count = 0
@@ -183,16 +184,42 @@ def load_stage2_artifacts() -> dict:
                     kovid_persistent_delta = round(float(item["MedianDeviation"]), 4)
                     kovid_anom_components = list(item.get("AnomalousComponents") or [])
         elif section_kovid == "=== TRACEE OUTPUT ON KOVID ===" and line.startswith("{") and '"eventName"' in line:
+            obj = json.loads(line)
             kovid_tracee_events += 1
-            ev = json.loads(line).get("eventName", "")
+            ev = obj.get("eventName", "")
             if ev and ev not in kovid_tracee_event_names:
                 kovid_tracee_event_names.append(ev)
+            if ev == "ftrace_hook" and any(
+                a.get("name") == "callback_owner" and a.get("value") == "kovid"
+                for a in obj.get("args", [])
+            ):
+                kovid_ftrace_hook_kovid_count += 1
         elif section_kovid == "=== KERNEL DMESG ON worker-03 ===" and line:
             kovid_dmesg_lines.append(line)
         elif line.startswith("{") and '"delta_i"' in line:
             obj = json.loads(line)
             kovid_alert_dts.append(parse_iso_utc(obj["timestamp"]))
             kovid_deltas.append(float(obj["delta_i"]))
+
+    tracee_kovid_path = os.path.join(RAW_DIR, "tracee_kovid_worker03.txt")
+    if os.path.exists(tracee_kovid_path):
+        kovid_tracee_events = 0
+        kovid_ftrace_hook_kovid_count = 0
+        kovid_tracee_event_names = []
+        with open(tracee_kovid_path, encoding="utf-8-sig") as tf:
+            for raw_line in tf:
+                line = raw_line.strip()
+                if line.startswith("{") and '"eventName"' in line:
+                    obj = json.loads(line)
+                    kovid_tracee_events += 1
+                    ev = obj.get("eventName", "")
+                    if ev and ev not in kovid_tracee_event_names:
+                        kovid_tracee_event_names.append(ev)
+                    if ev == "ftrace_hook" and any(
+                        a.get("name") == "callback_owner" and a.get("value") == "kovid"
+                        for a in obj.get("args", [])
+                    ):
+                        kovid_ftrace_hook_kovid_count += 1
 
     kovid_first_lat = (
         round((kovid_alert_dts[0] - kovid_inject_dt).total_seconds(), 2)
@@ -237,6 +264,8 @@ def load_stage2_artifacts() -> dict:
         "hidden_kernel_module_detected": "hidden_kernel_module" in tracee_events,
         "hooked_syscall_count": sum(1 for e in tracee_events if e == "hooked_syscall"),
         "kovid_events_count": kovid_tracee_events,
+        "kovid_ftrace_hook_count": kovid_ftrace_hook_kovid_count,
+        "kovid_events_emitted": kovid_tracee_event_names,
         "kintegrity_diamorphine_10trials": f"{diamorphine_10trials['detected_count']}/{diamorphine_10trials['count']} (median {diamorphine_10trials['median_s']:.3f}s)",
         "kintegrity_kovid_10trials": (
             f"{kovid_10trials['detected_count']}/{kovid_10trials['count']} (median {kovid_10trials['median_s']:.3f}s)"
@@ -322,14 +351,63 @@ def load_stage2_artifacts() -> dict:
         "soak_delta_range": [round(min(soak_devs), 5), round(max(soak_devs), 5)] if soak_devs else [0.0, 0.0],
     }
 
+    # 6. 5-trial quorum-only ablation repeatability (fail-closed if missing)
+    ab5_path = os.path.join(RAW_DIR, "ablation_quorum_only_5trials.csv")
+    if not os.path.exists(ab5_path):
+        raise FileNotFoundError(ab5_path)
+    with open(ab5_path, encoding="utf-8-sig") as f:
+        ab5_rows = list(csv.DictReader(f))
+    ab5_lats = [float(r["latency_s"]) for r in ab5_rows]
+    ab5_deltas = [float(r["delta_i"]) for r in ab5_rows]
+    ab5_stats = compute_series_stats(ab5_lats)
+    ablation_quorum_only_5trials = {
+        **ab5_stats,
+        "detected_count": sum(1 for r in ab5_rows if int(r["status"]) == 1),
+        "delta_i_min": round(min(ab5_deltas), 4),
+        "delta_i_max": round(max(ab5_deltas), 4),
+        "quorum_q": round(float(ab5_rows[0]["quorum_q"]), 2),
+    }
+
+    # 7. 30-min chrony NTP workload soak
+    chr30_path = os.path.join(RAW_DIR, "live_fp_chrony_workload_30m.txt")
+    if not os.path.exists(chr30_path):
+        raise FileNotFoundError(chr30_path)
+    with open(chr30_path, encoding="utf-8-sig") as f:
+        chr30_txt = f.read()
+    chr30_sec_m = re.search(r"ACTUAL_SECONDS=(\d+)", chr30_txt)
+    chr30_ticks_m = re.search(r"TICKS_DELTA=(\d+)", chr30_txt)
+    chr30_alerts_m = re.search(r"NEW_ALERTS=(\d+)", chr30_txt)
+    chr30_dropped_m = re.search(r"EVENTS_DROPPED=(\d+)", chr30_txt)
+    after_sec = chr30_txt.split("=== CHRONY SOURCES AFTER ===", 1)[1].split("=== FINAL CLUSTER STATUS ===", 1)[0]
+    chr30_offsets_ms = [round(float(x) * 1000.0, 3) for x in re.findall(r"System time\s*:\s*([0-9.]+)\s+seconds", after_sec)]
+    final_status_sec = chr30_txt.split("=== FINAL CLUSTER STATUS ===", 1)[1].strip()
+    clean_nodes_final = 0
+    for l in final_status_sec.splitlines():
+        if l.strip().startswith('{"cohort-'):
+            arr = next(iter(json.loads(l.strip()).values()))
+            clean_nodes_final = sum(1 for item in arr if item.get("Status") == 0 and item.get("IntegrityValid") is True)
+            break
+    chrony_workload_soak_30m = {
+        "actual_seconds": int(chr30_sec_m.group(1)) if chr30_sec_m else 0,
+        "ticks_delta": int(chr30_ticks_m.group(1)) if chr30_ticks_m else 0,
+        "new_alerts": int(chr30_alerts_m.group(1)) if chr30_alerts_m else 0,
+        "events_dropped": int(chr30_dropped_m.group(1)) if chr30_dropped_m else 0,
+        "clean_nodes_final": clean_nodes_final,
+        "min_final_offset_ms": min(chr30_offsets_ms) if chr30_offsets_ms else 0.0,
+        "max_final_offset_ms": max(chr30_offsets_ms) if chr30_offsets_ms else 0.0,
+        "ntp_server": "chrony Stratum 10 (k8s-cp) -> Stratum 11 (5 workers)",
+    }
+
     return {
         "ablation": ablation,
+        "ablation_quorum_only_5trials": ablation_quorum_only_5trials,
         "diamorphine_10trials": diamorphine_10trials,
         "watchdog_10trials": watchdog_10trials,
         "tracee_vs_kintegrity_live": tracee_vs_kintegrity,
         "kovid_live_attempt": kovid_live_attempt,
         "kovid_10trials": kovid_10trials,
         "live_fp_nf_tables_maintenance": live_fp_maint,
+        "chrony_workload_soak_30m": chrony_workload_soak_30m,
         "live_r7_rolling_update": parse_live_r7_rolling_update(),
     }
 
@@ -745,11 +823,12 @@ def run_all() -> dict:
     k10 = live_testbed.get("kovid_10trials")
     kov_l = live_testbed["kovid_live_attempt"]
     ab_b = live_testbed["ablation"]["B_quorum_only_preloaded"]
+    ab5 = live_testbed["ablation_quorum_only_5trials"]
     fp_m = live_testbed["live_fp_nf_tables_maintenance"]
     tr_l = live_testbed["tracee_vs_kintegrity_live"]
     total_go = go_scenarios["tp"] + go_scenarios["fn"] + go_scenarios["tn"] + go_scenarios["fp"]
     d10_med_ua = f"{d10['median_s']:.3f}".replace(".", ",")
-    ab_b_lat_ua = f"{ab_b['latency_s']:.2f}".replace(".", ",") if ab_b["latency_s"] is not None else "—"
+    ab5_med_ua = f"{ab5['median_s']:.3f}".replace(".", ",")
     soak_lbl = (
         f"{fp_m['soak_hours']:.1f} год / {fp_m['soak_node_hours']:.1f} вузло-год".replace(".", ",")
         if fp_m["soak_seconds"] >= 3600
@@ -757,9 +836,15 @@ def run_all() -> dict:
     )
     if k10:
         k10_med_ua = f"{k10['median_s']:.3f}".replace(".", ",")
-        kint_live_eval = f"Стенд: {d10['detected_count']}/{d10['count']} Diamorphine ({d10_med_ua} с), {k10['detected_count']}/{k10['count']} KoviD ({k10_med_ua} с), абляція B ({ab_b_lat_ua} с), {soak_lbl} ({fp_m['soak_new_alerts']} FP); {total_go} Go-сценаріїв"
+        kint_live_eval = (
+            f"Стенд (v1.1.1): {d10['detected_count']}/{d10['count']} Diamorphine ({d10_med_ua} с), "
+            f"{k10['detected_count']}/{k10['count']} KoviD ({k10_med_ua} с), "
+            f"абляція quorum-only {ab5['detected_count']}/{ab5['count']} ({ab5_med_ua} с), "
+            f"{soak_lbl} ({fp_m['soak_new_alerts']} FP); {total_go} Go-сценаріїв "
+            f"(local-only v1.1.1 пропустив попередньо завантажений Diamorphine; mod_tree додано у v1.2.0)"
+        )
     else:
-        kint_live_eval = f"Стенд: {d10['detected_count']}/{d10['count']} Diamorphine ({d10_med_ua} с), абляція B ({ab_b_lat_ua} с), {soak_lbl} ({fp_m['soak_new_alerts']} FP); {total_go} Go-сценаріїв"
+        kint_live_eval = f"Стенд (v1.1.1): {d10['detected_count']}/{d10['count']} Diamorphine ({d10_med_ua} с), абляція B ({ab5_med_ua} с), {soak_lbl} ({fp_m['soak_new_alerts']} FP); {total_go} Go-сценаріїв"
     tracee_kovid_note = f"{tr_l['kovid_events_count']} на KoviD (22 ftrace-хуки)" if kov_l.get("persistent_loaded") else f"{tr_l['kovid_events_count']} на KoviD"
     tools_cmp = [
         {
@@ -790,7 +875,7 @@ def run_all() -> dict:
             "dkom_detection": "Так (локальний hidden_kernel_module, в т.ч. для попередньо завантаженого LKM)",
             "kaslr_resilient": False,
             "cross_node": False,
-            "live_eval": f"Стенд ({tr_l['tracee_version']}): виявив {', '.join(tr_l['events_emitted_diamorphine'])} (вкл. попередньо завантажений Diamorphine); {tr_l['hooked_syscall_count']} hooked_syscall для x64_sys_call (ftrace_hook не вмикався)",
+            "live_eval": f"Стенд ({tr_l['tracee_version']}): виявив hidden_kernel_module (вкл. попередньо завантажений Diamorphine), module_load/do_init_module та {tr_l['kovid_ftrace_hook_count']}× ftrace_hook на KoviD; {tr_l['hooked_syscall_count']} hooked_syscall для x64_sys_call",
         },
         {
             "tool": "CNCF Falco",

@@ -12,7 +12,7 @@ char LICENSE[] SEC("license") = "GPL";
 #define MAX_NAME_LEN       64
 #define MAX_SYSCALL_SCAN   512
 #define MAX_MODULE_SCAN    256
-#define MAX_MOD_TREE_SCAN  512
+#define MAX_MOD_TREE_STEPS 4096
 #define MAX_PTR_TABLE_SCAN 64
 
 enum anchor_key {
@@ -286,6 +286,38 @@ static __always_inline void scan_ptr_plane(__u32 anchor, __u32 evt_kind, __u32 m
         *dropped += sctx.dropped;
 }
 
+static __always_inline void read_module_text_mem(
+    const struct module *mod,
+    __u64 *text_base,
+    __u32 *text_size
+) {
+    __u64 base = 0;
+    __u32 size = 0;
+    const struct module___new *mod_new = (const struct module___new *)mod;
+    if (bpf_core_field_exists(mod_new->mem)) {
+        __u32 mod_text_idx = 0;
+        if (bpf_core_enum_value_exists(enum mod_mem_type___new, MOD_TEXT___new))
+            mod_text_idx = (__u32)bpf_core_enum_value(enum mod_mem_type___new, MOD_TEXT___new);
+        if (mod_text_idx == 0) {
+            base = (__u64)BPF_CORE_READ(mod_new, mem[0].base);
+            size = (__u32)BPF_CORE_READ(mod_new, mem[0].size);
+        } else {
+            const void *mem_slot = (const char *)mod_new
+                + bpf_core_field_offset(struct module___new, mem)
+                + ((__u64)mod_text_idx * bpf_core_type_size(struct module_memory___new));
+            const struct module_memory___new *mm = (const struct module_memory___new *)mem_slot;
+            base = (__u64)BPF_CORE_READ(mm, base);
+            size = (__u32)BPF_CORE_READ(mm, size);
+        }
+    } else {
+        const struct module___old *mod_old = (const struct module___old *)mod;
+        base = (__u64)BPF_CORE_READ(mod_old, core_layout.base);
+        size = (__u32)BPF_CORE_READ(mod_old, core_layout.size);
+    }
+    *text_base = base;
+    *text_size = size;
+}
+
 static __always_inline void scan_modules_plane(__u32 max_bound, __u32 gen, __u32 *dropped) {
     __u32 anchor = ANCHOR_MODULES_HEAD;
     __u64 *head = bpf_map_lookup_elem(&kernel_anchors, &anchor);
@@ -323,27 +355,7 @@ static __always_inline void scan_modules_plane(__u32 max_bound, __u32 gen, __u32
 
         __u64 text_base = 0;
         __u32 text_size = 0;
-        const struct module___new *mod_new = (const struct module___new *)mod;
-        if (bpf_core_field_exists(mod_new->mem)) {
-            __u32 mod_text_idx = 0;
-            if (bpf_core_enum_value_exists(enum mod_mem_type___new, MOD_TEXT___new))
-                mod_text_idx = (__u32)bpf_core_enum_value(enum mod_mem_type___new, MOD_TEXT___new);
-            if (mod_text_idx == 0) {
-                text_base = (__u64)BPF_CORE_READ(mod_new, mem[0].base);
-                text_size = (__u32)BPF_CORE_READ(mod_new, mem[0].size);
-            } else {
-                const void *mem_slot = (const char *)mod_new
-                    + bpf_core_field_offset(struct module___new, mem)
-                    + ((__u64)mod_text_idx * bpf_core_type_size(struct module_memory___new));
-                const struct module_memory___new *mm = (const struct module_memory___new *)mem_slot;
-                text_base = (__u64)BPF_CORE_READ(mm, base);
-                text_size = (__u32)BPF_CORE_READ(mm, size);
-            }
-        } else {
-            const struct module___old *mod_old = (const struct module___old *)mod;
-            text_base = (__u64)BPF_CORE_READ(mod_old, core_layout.base);
-            text_size = (__u32)BPF_CORE_READ(mod_old, core_layout.size);
-        }
+        read_module_text_mem(mod, &text_base, &text_size);
         e->ptr_addr = text_base;
         e->pid      = text_size; /* Exact MOD_TEXT size for Linux >= 6.4 non-overlapping ModuleRange bounds */
         bpf_ringbuf_submit(e, 0);
@@ -413,15 +425,7 @@ static long mod_tree_walk_cb(__u32 idx, void *data) {
 
         __u64 text_base = 0;
         __u32 text_size = 0;
-        const struct module___new *mod_new = (const struct module___new *)mod;
-        if (bpf_core_field_exists(mod_new->mem)) {
-            text_base = (__u64)BPF_CORE_READ(mod_new, mem[0].base);
-            text_size = (__u32)BPF_CORE_READ(mod_new, mem[0].size);
-        } else {
-            const struct module___old *mod_old = (const struct module___old *)mod;
-            text_base = (__u64)BPF_CORE_READ(mod_old, core_layout.base);
-            text_size = (__u32)BPF_CORE_READ(mod_old, core_layout.size);
-        }
+        read_module_text_mem(mod, &text_base, &text_size);
         e->ptr_addr = text_base;
         e->pid      = text_size;
         bpf_ringbuf_submit(e, 0);
@@ -456,7 +460,9 @@ static __always_inline void scan_mod_tree_plane(__u32 gen, __u32 *dropped) {
         .mtn_node_off = bpf_core_field_offset(struct mod_tree_node___k, node),
         .emitted = 0,
     };
-    bpf_loop(1024, mod_tree_walk_cb, &ctx, 0);
+    bpf_loop(MAX_MOD_TREE_STEPS, mod_tree_walk_cb, &ctx, 0);
+    if (is_kernel_ptr(ctx.curr) && ctx.dropped == 0)
+        ctx.dropped++;
     if (dropped && ctx.dropped)
         *dropped += ctx.dropped;
 }

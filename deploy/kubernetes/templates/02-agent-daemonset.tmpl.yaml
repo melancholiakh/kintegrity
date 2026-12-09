@@ -31,11 +31,13 @@ spec:
                     operator: DoesNotExist
       containers:
         - name: agent
-          image: ghcr.io/melancholiakh/kintegrity-agent:v1.1.1
+          image: ghcr.io/melancholiakh/kintegrity-agent:v1.2.0
           args:
             - --period=5s
             - --verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443
             - --allow-signed-autoload=true
+            # Whitelist supports name@srcversion pinning (e.g. cilium@<srcversion>,overlay)
+            - --whitelist=overlay
           env:
             - name: NODE_NAME
               valueFrom:
