@@ -150,14 +150,20 @@
       "node": "worker-03",
       "tracee_version": "v0.24.1",
       "events_emitted_diamorphine": [
-        "hidden_kernel_module"
+        "hidden_kernel_module",
+        "ftrace_hook"
       ],
       "hidden_kernel_module_detected": true,
       "hooked_syscall_count": 0,
-      "kovid_events_count": 0,
+      "kovid_events_count": 25,
       "kintegrity_diamorphine_10trials": "10/10 (median 0.344s)",
       "kintegrity_kovid_10trials": "10/10 (median 0.355s)",
-      "kintegrity_kovid_transient_latency_s": 2.99
+      "kintegrity_kovid_transient_latency_s": 2.99,
+      "kovid_events_emitted": [
+        "module_load",
+        "do_init_module",
+        "ftrace_hook"
+      ]
     },
     "kovid_live_attempt": {
       "node": "worker-03",
@@ -178,7 +184,7 @@
         "modules_list[kovid]: unsigned out-of-tree kernel module (taint 'E')"
       ],
       "tracee_events_kovid": [],
-      "tracee_events_count": 0
+      "tracee_events_count": 25
     },
     "kovid_10trials": {
       "count": 10,
@@ -251,6 +257,28 @@
           0.00249
         ]
       }
+    },
+    "ablation_quorum_only_5trials": {
+      "count": 5,
+      "detected_count": 5,
+      "min_s": 6.01,
+      "q1_s": 6.265,
+      "median_s": 6.679,
+      "q3_s": 6.747,
+      "max_s": 6.889,
+      "iqr_s": 0.482,
+      "delta_i_min": 0.3502,
+      "delta_i_max": 0.3522,
+      "quorum_q": 0.0
+    },
+    "chrony_workload_soak_30m": {
+      "actual_seconds": 1832,
+      "ticks_delta": 1832,
+      "new_alerts": 0,
+      "events_dropped": 0,
+      "ntp_server": "chrony Stratum 10 (k8s-cp) -> Stratum 11 (5 workers)",
+      "max_final_offset_ms": 0.071,
+      "workload": "nginx HTTP (20 req/30s) + pause pod churn + nft list ruleset"
     }
   },
   "per_rootkit": [
@@ -427,7 +455,7 @@
       "dkom_detection": "Так (локальний hidden_kernel_module, в т.ч. для попередньо завантаженого LKM)",
       "kaslr_resilient": false,
       "cross_node": false,
-      "live_eval": "Стенд (v0.24.1): виявив hidden_kernel_module (вкл. попередньо завантажений Diamorphine); 0 hooked_syscall для x64_sys_call (ftrace_hook не вмикався)"
+      "live_eval": "Стенд (v0.24.1): виявив hidden_kernel_module (вкл. попередньо завантажений Diamorphine), module_load/do_init_module/22× ftrace_hook на KoviD; 0 hooked_syscall для x64_sys_call"
     },
     {
       "tool": "CNCF Falco",

@@ -1,0 +1,73 @@
+### CHRONY NTP + REALISTIC WORKLOAD SOAK (1800s) ###
+=== CHRONY SOURCES BEFORE ===
+--- 192.168.56.11 ---
+MS Name/IP address         Stratum Poll Reach LastRx Last sample               
+===============================================================================
+^* k8s-cp                       10   5   377     6  +2581ns[+7974ns] +/-  337us
+Stratum         : 11
+System time     : 0.000026807 seconds fast of NTP time
+Last offset     : +0.000005393 seconds
+RMS offset      : 0.000057135 seconds
+--- 192.168.56.12 ---
+MS Name/IP address         Stratum Poll Reach LastRx Last sample               
+===============================================================================
+^* k8s-cp                       10   5   377     4   +247us[ +298us] +/-  890us
+Stratum         : 11
+System time     : 0.000086357 seconds fast of NTP time
+Last offset     : +0.000051311 seconds
+RMS offset      : 0.000134683 seconds
+--- 192.168.56.13 ---
+MS Name/IP address         Stratum Poll Reach LastRx Last sample               
+===============================================================================
+^* k8s-cp                       10   5   377     6   +245us[ +286us] +/-  820us
+Stratum         : 11
+System time     : 0.000061931 seconds fast of NTP time
+Last offset     : +0.000040909 seconds
+RMS offset      : 0.000127687 seconds
+--- 192.168.56.14 ---
+MS Name/IP address         Stratum Poll Reach LastRx Last sample               
+===============================================================================
+^* k8s-cp                       10   5   377    20   -204us[ -247us] +/-  892us
+Stratum         : 11
+System time     : 0.000012533 seconds slow of NTP time
+Last offset     : -0.000042371 seconds
+RMS offset      : 0.000054245 seconds
+--- 192.168.56.15 ---
+MS Name/IP address         Stratum Poll Reach LastRx Last sample               
+===============================================================================
+^* k8s-cp                       10   5   377    29   +270us[ +290us] +/- 1325us
+Stratum         : 11
+System time     : 0.000028395 seconds fast of NTP time
+Last offset     : +0.000020015 seconds
+RMS offset      : 0.000112468 seconds
+SOAK_START_UTC=2026-12-09T10:36:16.204Z TARGET_SECONDS=1800 ALERTS_BEFORE=42 TICKS_BEFORE=735
+SOAK_END_UTC=2026-12-09T11:06:47.077Z ACTUAL_SECONDS=1832 ALERTS_AFTER=42 NEW_ALERTS=0 TICKS_DELTA=1832 EVENTS_DROPPED=0
+=== CHRONY SOURCES AFTER ===
+--- 192.168.56.11 ---
+Stratum         : 11
+System time     : 0.000040859 seconds fast of NTP time
+Last offset     : +0.000008034 seconds
+RMS offset      : 0.000289022 seconds
+--- 192.168.56.12 ---
+Stratum         : 11
+System time     : 0.000058125 seconds fast of NTP time
+Last offset     : +0.000066327 seconds
+RMS offset      : 0.000721240 seconds
+--- 192.168.56.13 ---
+Stratum         : 11
+System time     : 0.000070539 seconds slow of NTP time
+Last offset     : -0.000087725 seconds
+RMS offset      : 0.000647613 seconds
+--- 192.168.56.14 ---
+Stratum         : 11
+System time     : 0.000040257 seconds fast of NTP time
+Last offset     : +0.000034851 seconds
+RMS offset      : 0.000910546 seconds
+--- 192.168.56.15 ---
+Stratum         : 11
+System time     : 0.000051095 seconds slow of NTP time
+Last offset     : -0.000057338 seconds
+RMS offset      : 0.001252587 seconds
+=== FINAL CLUSTER STATUS ===
+{"cohort-68eaadd44bdc":[{"NodeName":"worker-01","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.0018004458878164192,"MedianDeviation":0.0008565316278156471,"QuorumRatio":1,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-04","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.00521749570454414,"MedianDeviation":0.005327557110564988,"QuorumRatio":1,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-02","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.002029318701513406,"MedianDeviation":0.0014754404402790152,"QuorumRatio":1,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-05","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.002237461703379535,"MedianDeviation":0.0012553176282373213,"QuorumRatio":1,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null},{"NodeName":"worker-03","CohortID":"cohort-68eaadd44bdc","Status":0,"Deviation":0.0018810274803511167,"MedianDeviation":0.0008565316278156471,"QuorumRatio":1,"IntegrityValid":true,"Reason":"strict majority consensus confirmed","AnomalousComponents":null}]}
+

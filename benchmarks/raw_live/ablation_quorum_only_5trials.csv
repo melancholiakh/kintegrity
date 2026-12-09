@@ -1,0 +1,6 @@
+trial,mode,preloaded,disable_async_trigger,eval_mode,node,status,delta_i,quorum_q,anomalous_components,latency_s
+1,B_quorum_only_preloaded,true,true,quorum-only,worker-03,1,0.352236,0.00,"digest_mismatch[HText]: static digest diverged from cohort majority",6.889
+2,B_quorum_only_preloaded,true,true,quorum-only,worker-03,1,0.350231,0.00,"digest_mismatch[HText]: static digest diverged from cohort majority",6.010
+3,B_quorum_only_preloaded,true,true,quorum-only,worker-03,1,0.350687,0.00,"digest_mismatch[HText]: static digest diverged from cohort majority",6.747
+4,B_quorum_only_preloaded,true,true,quorum-only,worker-03,1,0.350275,0.00,"digest_mismatch[HText]: static digest diverged from cohort majority",6.265
+5,B_quorum_only_preloaded,true,true,quorum-only,worker-03,1,0.350758,0.00,"digest_mismatch[HText]: static digest diverged from cohort majority",6.679
