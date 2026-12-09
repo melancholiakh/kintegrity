@@ -30,6 +30,7 @@ const (
 	AnchorSyscallCnt       uint32 = 9
 	AnchorCoreText0        uint32 = 10
 	AnchorX64SyscallChunks uint32 = 18
+	AnchorModTree          uint32 = 19
 )
 
 // CoreTextAnchorCount is the fixed count of immutable core .text anchors populated in kernel_anchors.
@@ -56,6 +57,7 @@ type KernelAnchors struct {
 	KprobeTable      uint64
 	X64Syscall       uint64
 	X64SyscallChunks uint64
+	ModTree          uint64
 	CoreText         [CoreTextAnchorCount]uint64
 }
 
@@ -134,6 +136,10 @@ func ParseKallsyms(r io.Reader) (KernelAnchors, error) {
 		case "modules":
 			if anchors.ModulesHead == 0 {
 				anchors.ModulesHead = addr
+			}
+		case "mod_tree":
+			if anchors.ModTree == 0 {
+				anchors.ModTree = addr
 			}
 		case "ftrace_ops_list":
 			if anchors.FtraceOpsList == 0 {

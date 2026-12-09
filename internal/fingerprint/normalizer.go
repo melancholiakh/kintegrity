@@ -547,7 +547,7 @@ func ComputeCohortID(layout KernelLayout) string {
 
 // BuildFingerprint aggregates raw kernel telemetry events into a normalized F_i(t).
 func BuildFingerprint(layout KernelLayout, events []KernelTelemetryEvent, dynMetrics []float64, tsMs uint64) Fingerprint {
-	var syscallEvents, modEvents, loadEvents, ftraceEvents, vfsEvents, lsmEvents, textEvents, idtEvents []KernelTelemetryEvent
+	var syscallEvents, modEvents, loadEvents, modAreaEvents, ftraceEvents, vfsEvents, lsmEvents, textEvents, idtEvents []KernelTelemetryEvent
 	var reasons []string
 	var modScanEndNs uint64
 
@@ -576,6 +576,9 @@ func BuildFingerprint(layout KernelLayout, events []KernelTelemetryEvent, dynMet
 				modScanEndNs = ev.AuxAddr
 			}
 			continue
+		case 11: // EVT_MODULE_AREA carries mod_tree entries for preloaded hidden LKM detection
+			modAreaEvents = append(modAreaEvents, ev)
+			continue
 		default:
 			textEvents = append(textEvents, ev)
 		}
@@ -589,6 +592,7 @@ func BuildFingerprint(layout KernelLayout, events []KernelTelemetryEvent, dynMet
 	dSys, rSys := HashStructTable("sys_call_table", syscallEvents, layout, masks)
 	dMod, rMod := HashNamedModuleTable("modules_list", modEvents, layout)
 	dMod, rDKOM := detectHiddenLoadedModules(dMod, modEvents, loadEvents, modScanEndNs, layout)
+	dMod, rArea := detectHiddenModTreeModules(dMod, modEvents, modAreaEvents)
 	dIdt, rIdt := HashStructTable("idt_table", idtEvents, layout, masks)
 	dTables := foldDigestPair(foldDigestPair(dSys, dMod), dIdt)
 	pVfs, rVfs := HashStructTable("vfs_file_ops", vfsEvents, layout, masks)
@@ -600,6 +604,7 @@ func BuildFingerprint(layout KernelLayout, events []KernelTelemetryEvent, dynMet
 	reasons = append(reasons, rSys...)
 	reasons = append(reasons, rMod...)
 	reasons = append(reasons, rDKOM...)
+	reasons = append(reasons, rArea...)
 	reasons = append(reasons, rIdt...)
 	reasons = append(reasons, rVfs...)
 	reasons = append(reasons, rLsm...)
@@ -750,6 +755,80 @@ func detectHiddenLoadedModules(dMod []byte, modEvents, loadEvents []KernelTeleme
 		reasons = append(reasons, fmt.Sprintf("modules_list[%s]: DKOM hidden module load absent from active module list", name))
 		_, _ = h.Write([]byte("dkom:"))
 		_, _ = h.Write([]byte(name))
+		_, _ = h.Write([]byte{0})
+	}
+	return h.Sum(nil), reasons
+}
+
+// detectHiddenModTreeModules cross-checks EVT_MODULE_AREA (mod_tree) entries against active
+// EVT_MODULE_META (modules list) entries to catch preloaded DKOM-hidden LKMs.
+func detectHiddenModTreeModules(dMod []byte, modEvents, modAreaEvents []KernelTelemetryEvent) ([]byte, []string) {
+	if len(modAreaEvents) == 0 {
+		return dMod, nil
+	}
+	activeByPtr := make(map[uint64]struct{}, len(modEvents))
+	activeByName := make(map[string]struct{}, len(modEvents))
+	for _, ev := range modEvents {
+		if ev.AuxAddr != 0 {
+			activeByPtr[ev.AuxAddr] = struct{}{}
+		}
+		if ev.Name != "" {
+			activeByName[ev.Name] = struct{}{}
+		}
+	}
+
+	seenPtr := make(map[uint64]struct{}, len(modAreaEvents))
+	var hidden []string
+	var hiddenAddrs []uint64
+	for _, ev := range modAreaEvents {
+		if ev.AuxAddr == 0 {
+			continue
+		}
+		if _, dup := seenPtr[ev.AuxAddr]; dup {
+			continue
+		}
+		seenPtr[ev.AuxAddr] = struct{}{}
+		if _, ok := activeByPtr[ev.AuxAddr]; ok {
+			continue
+		}
+		if ev.Name != "" {
+			if _, ok := activeByName[ev.Name]; ok {
+				continue
+			}
+		}
+		label := ev.Name
+		if label == "" {
+			label = fmt.Sprintf("0x%x", ev.AuxAddr)
+		}
+		hidden = append(hidden, label)
+		hiddenAddrs = append(hiddenAddrs, ev.AuxAddr)
+	}
+	if len(hidden) == 0 {
+		return dMod, nil
+	}
+
+	type hiddenEntry struct {
+		label string
+		addr  uint64
+	}
+	entries := make([]hiddenEntry, len(hidden))
+	for i := range hidden {
+		entries[i] = hiddenEntry{label: hidden[i], addr: hiddenAddrs[i]}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].label != entries[j].label {
+			return entries[i].label < entries[j].label
+		}
+		return entries[i].addr < entries[j].addr
+	})
+
+	var reasons []string
+	h := blake3.New()
+	_, _ = h.Write(dMod)
+	for _, item := range entries {
+		reasons = append(reasons, fmt.Sprintf("modules_list[%s]: hidden module in mod_tree (0x%x) absent from active module list (preloaded DKOM)", item.label, item.addr))
+		_, _ = h.Write([]byte("mod_tree_dkom:"))
+		_, _ = h.Write([]byte(item.label))
 		_, _ = h.Write([]byte{0})
 	}
 	return h.Sum(nil), reasons

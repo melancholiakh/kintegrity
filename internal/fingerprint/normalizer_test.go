@@ -869,3 +869,33 @@ func TestWhitelistRequiresSignedAndSrcVersionAndBlocksHiddenSpoof(t *testing.T) 
 		t.Fatalf("expected hidden DKOM module named cilium to be flagged, got %v", fpHidden.AnomalyReasons)
 	}
 }
+
+func TestPreloadedHiddenModuleInModTreeDetected(t *testing.T) {
+	base := uint64(0xffffffff81000000)
+	lay := KernelLayout{
+		BaseAddr: base, EndAddr: base + 0x1400000, StaticBase: base,
+		ELFBuildID: "6.8.0-149", Arch: "amd64",
+		Modules: []ModuleRange{{ID: "overlay", Base: 0xffffffffc0100000, Size: 0x10000, Signed: true, InSysfs: true}},
+	}
+	evBase := []KernelTelemetryEvent{
+		{EventType: 2, Index: 0, Name: "overlay", PtrAddr: 0xffffffffc0100000, AuxAddr: 0xffffffffc0105000},
+		{EventType: 11, Index: 0, Name: "overlay", PtrAddr: 0xffffffffc0100000, AuxAddr: 0xffffffffc0105000},
+	}
+	fpClean := BuildFingerprint(lay, evBase, nil, 1)
+	if len(fpClean.AnomalyReasons) != 0 {
+		t.Fatalf("expected clean mod_tree match, got reasons=%v", fpClean.AnomalyReasons)
+	}
+
+	// Preloaded DKOM-hidden module present in mod_tree (EventType 11) but absent from modules list (EventType 2).
+	evWithHidden := append(append([]KernelTelemetryEvent(nil), evBase...),
+		KernelTelemetryEvent{EventType: 11, Index: 1, Name: "diamorphine", PtrAddr: 0xffffffffc0e00000, AuxAddr: 0xffffffffc0e12140},
+		KernelTelemetryEvent{EventType: 11, Index: 2, Name: "diamorphine", PtrAddr: 0xffffffffc0e04000, AuxAddr: 0xffffffffc0e12140}, // duplicate segment
+	)
+	fpHidden := BuildFingerprint(lay, evWithHidden, nil, 1)
+	if len(fpHidden.AnomalyReasons) != 1 || !strings.Contains(fpHidden.AnomalyReasons[0], "preloaded DKOM") {
+		t.Fatalf("expected single deduplicated preloaded DKOM reason, got %v", fpHidden.AnomalyReasons)
+	}
+	if bytes.Equal(fpClean.DTables[0], fpHidden.DTables[0]) {
+		t.Fatal("expected preloaded mod_tree DKOM to mutate DTables digest")
+	}
+}

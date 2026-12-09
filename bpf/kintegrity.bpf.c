@@ -12,6 +12,7 @@ char LICENSE[] SEC("license") = "GPL";
 #define MAX_NAME_LEN       64
 #define MAX_SYSCALL_SCAN   512
 #define MAX_MODULE_SCAN    256
+#define MAX_MOD_TREE_SCAN  512
 #define MAX_PTR_TABLE_SCAN 64
 
 enum anchor_key {
@@ -27,6 +28,7 @@ enum anchor_key {
     ANCHOR_SYSCALL_CNT  = 9,
     ANCHOR_CORE_TEXT_0  = 10,
     ANCHOR_X64_SYSCALL_CHUNKS = 18,
+    ANCHOR_MOD_TREE     = 19,
 };
 
 #define CORE_TEXT_ANCHOR_COUNT 8
@@ -45,7 +47,25 @@ enum event_kind {
     EVT_IDT_ENTRY      = 8,
     EVT_MODULE_LOAD    = 9,
     EVT_SNAPSHOT_END   = 10,
+    EVT_MODULE_AREA    = 11,
 };
+
+struct latch_tree_node___k {
+    struct rb_node node[2];
+} __attribute__((preserve_access_index));
+
+struct mod_tree_node___k {
+    struct module *mod;
+    struct latch_tree_node___k node;
+} __attribute__((preserve_access_index));
+
+struct latch_tree_root___k {
+    struct rb_root tree[2];
+} __attribute__((preserve_access_index));
+
+struct mod_tree_root___k {
+    struct latch_tree_root___k root;
+} __attribute__((preserve_access_index));
 
 /* CO-RE flavor definitions for Linux < 6.4 (core_layout) and >= 6.4 (mem[MOD_TEXT]) build-host portability. */
 struct module_layout___old {
@@ -336,6 +356,111 @@ static __always_inline void scan_modules_plane(__u32 max_bound, __u32 gen, __u32
     }
 }
 
+struct mod_tree_walk_ctx {
+    __u64 curr;
+    __u64 prev;
+    __u32 gen;
+    __u32 dropped;
+    __u32 mtn_node_off;
+    __u32 emitted;
+};
+
+static long mod_tree_walk_cb(__u32 idx, void *data) {
+    struct mod_tree_walk_ctx *ctx = (struct mod_tree_walk_ctx *)data;
+    __u64 curr = ctx->curr;
+    if (!is_kernel_ptr(curr))
+        return 1;
+
+    const struct rb_node *rb = (const struct rb_node *)curr;
+    __u64 left = (__u64)BPF_CORE_READ(rb, rb_left);
+    __u64 right = (__u64)BPF_CORE_READ(rb, rb_right);
+    __u64 pc = (__u64)BPF_CORE_READ(rb, __rb_parent_color);
+    __u64 parent = pc & ~3ULL;
+
+    __u64 prev = ctx->prev;
+    if (is_kernel_ptr(right) && prev == right) {
+        ctx->prev = curr;
+        ctx->curr = parent;
+        return 0;
+    }
+
+    if (!(is_kernel_ptr(left) && prev == left)) {
+        if (is_kernel_ptr(left)) {
+            ctx->prev = curr;
+            ctx->curr = left;
+            return 0;
+        }
+    }
+
+    /* Visit curr */
+    const struct mod_tree_node___k *mtn =
+        (const struct mod_tree_node___k *)((const char *)curr - ctx->mtn_node_off);
+    __u64 mod_ptr = (__u64)BPF_CORE_READ(mtn, mod);
+    if (is_kernel_ptr(mod_ptr)) {
+        struct kernel_telemetry_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+        if (!e) {
+            ctx->dropped++;
+            return 1;
+        }
+        zero_event_slot(e);
+        e->event_type   = EVT_MODULE_AREA;
+        e->index        = ctx->emitted++;
+        e->aux_addr     = mod_ptr;
+        e->flags        = 8; /* mod_tree traversal for preloaded hidden LKMs */
+        e->snapshot_gen = ctx->gen;
+        const struct module *mod = (const struct module *)mod_ptr;
+        bpf_core_read_str(e->name, sizeof(e->name), &mod->name);
+
+        __u64 text_base = 0;
+        __u32 text_size = 0;
+        const struct module___new *mod_new = (const struct module___new *)mod;
+        if (bpf_core_field_exists(mod_new->mem)) {
+            text_base = (__u64)BPF_CORE_READ(mod_new, mem[0].base);
+            text_size = (__u32)BPF_CORE_READ(mod_new, mem[0].size);
+        } else {
+            const struct module___old *mod_old = (const struct module___old *)mod;
+            text_base = (__u64)BPF_CORE_READ(mod_old, core_layout.base);
+            text_size = (__u32)BPF_CORE_READ(mod_old, core_layout.size);
+        }
+        e->ptr_addr = text_base;
+        e->pid      = text_size;
+        bpf_ringbuf_submit(e, 0);
+    }
+
+    if (is_kernel_ptr(right)) {
+        ctx->prev = curr;
+        ctx->curr = right;
+        return 0;
+    }
+    ctx->prev = curr;
+    ctx->curr = parent;
+    return 0;
+}
+
+static __always_inline void scan_mod_tree_plane(__u32 gen, __u32 *dropped) {
+    __u32 anchor = ANCHOR_MOD_TREE;
+    __u64 *tree_addr = bpf_map_lookup_elem(&kernel_anchors, &anchor);
+    if (!tree_addr || !is_kernel_ptr(*tree_addr))
+        return;
+
+    const struct mod_tree_root___k *mtr = (const struct mod_tree_root___k *)(*tree_addr);
+    __u64 root_rb = (__u64)BPF_CORE_READ(mtr, root.tree[0].rb_node);
+    if (!is_kernel_ptr(root_rb))
+        return;
+
+    struct mod_tree_walk_ctx ctx = {
+        .curr = root_rb,
+        .prev = 0,
+        .gen = gen,
+        .dropped = 0,
+        .mtn_node_off = bpf_core_field_offset(struct mod_tree_node___k, node),
+        .emitted = 0,
+    };
+    bpf_loop(1024, mod_tree_walk_cb, &ctx, 0);
+    if (dropped && ctx.dropped)
+        *dropped += ctx.dropped;
+}
+
 static __always_inline void scan_ftrace_plane(__u32 max_bound, __u32 gen, __u32 *dropped) {
     __u32 anchor = ANCHOR_FTRACE_LIST;
     __u64 *head = bpf_map_lookup_elem(&kernel_anchors, &anchor);
@@ -561,6 +686,7 @@ int collect_kernel_snapshot(void *ctx) {
     scan_ptr_plane(ANCHOR_SYSCALL_TBL, EVT_SYSCALL_ENTRY, syscall_bound, gen, &dropped);
     scan_idt_plane(gen, &dropped);
     scan_modules_plane(MAX_MODULE_SCAN, gen, &dropped);
+    scan_mod_tree_plane(gen, &dropped);
     __u64 mod_scan_end_ns = bpf_ktime_get_ns();
     scan_ftrace_plane(MAX_PTR_TABLE_SCAN, gen, &dropped);
     scan_kprobe_plane(gen, &dropped);

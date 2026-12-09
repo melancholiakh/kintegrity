@@ -153,6 +153,7 @@ func NewLinuxCollector(cfg Config) (*LinuxCollector, error) {
 		AnchorX64Syscall:       anchors.X64Syscall,
 		AnchorSyscallCnt:       anchors.SyscallCount,
 		AnchorX64SyscallChunks: anchors.X64SyscallChunks,
+		AnchorModTree:          anchors.ModTree,
 	}
 	for i, addr := range anchors.CoreText {
 		if addr != 0 {
