@@ -67,6 +67,7 @@ type Config struct {
 	Arch                string
 	StaticBase          uint64
 	Whitelist           map[string]struct{}
+	WhitelistSrcVersion map[string]string
 	AltMasks            map[string][]byte
 	AllowSignedAutoload bool
 	DisableAsyncTrigger bool // Для абляції (quorum-only без тригера EVT_MODULE_LOAD)
@@ -257,6 +258,7 @@ func BuildKernelLayout(cfg Config, anchors KernelAnchors, buildID, kernelVer, ar
 		Arch:                arch,
 		Modules:             modules,
 		Whitelist:           cfg.Whitelist,
+		WhitelistSrcVersion: cfg.WhitelistSrcVersion,
 		AltMasks:            cfg.AltMasks,
 		AllowSignedAutoload: cfg.AllowSignedAutoload,
 	}
@@ -293,6 +295,12 @@ func ParseProcModules(r io.Reader, taintMap map[string]string) ([]fingerprint.Mo
 
 // ParseProcModulesWithSysfs parses /proc/modules lines and checks presence in /sys/module.
 func ParseProcModulesWithSysfs(r io.Reader, taintMap map[string]string, sysfsSet map[string]struct{}) ([]fingerprint.ModuleRange, error) {
+	return ParseProcModulesWithSysfsAndSrcVersion(r, taintMap, nil, sysfsSet)
+}
+
+// ParseProcModulesWithSysfsAndSrcVersion parses /proc/modules lines, checks /sys/module presence,
+// and attaches module srcversion hashes when available.
+func ParseProcModulesWithSysfsAndSrcVersion(r io.Reader, taintMap, srcVersionMap map[string]string, sysfsSet map[string]struct{}) ([]fingerprint.ModuleRange, error) {
 	var modules []fingerprint.ModuleRange
 	scanner := bufio.NewScanner(r)
 	for scanner.Scan() {
@@ -323,12 +331,17 @@ func ParseProcModulesWithSysfs(r io.Reader, taintMap map[string]string, sysfsSet
 		if sysfsSet != nil {
 			_, inSysfs = sysfsSet[name]
 		}
+		srcVer := ""
+		if srcVersionMap != nil {
+			srcVer = srcVersionMap[name]
+		}
 		modules = append(modules, fingerprint.ModuleRange{
-			ID:      name,
-			Base:    base,
-			Size:    size,
-			Signed:  signed,
-			InSysfs: inSysfs,
+			ID:         name,
+			Base:       base,
+			Size:       size,
+			Signed:     signed,
+			InSysfs:    inSysfs,
+			SrcVersion: srcVer,
 		})
 	}
 	return modules, scanner.Err()

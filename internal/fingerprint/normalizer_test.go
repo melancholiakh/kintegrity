@@ -119,11 +119,11 @@ func TestComputeCohortSeparation(t *testing.T) {
 		ELFBuildID: "build-68",
 		Arch:       "amd64",
 		NodePool:   "compute",
-		Modules:    []ModuleRange{{ID: "cilium"}, {ID: "overlay"}},
+		Modules:    []ModuleRange{{ID: "cilium", Signed: true, InSysfs: true}, {ID: "overlay", Signed: true, InSysfs: true}},
 		Whitelist:  map[string]struct{}{"cilium": {}, "overlay": {}, "nvidia": {}},
 	}
 	gpuLayout := baseLayout
-	gpuLayout.Modules = []ModuleRange{{ID: "cilium"}, {ID: "overlay"}, {ID: "nvidia"}}
+	gpuLayout.Modules = []ModuleRange{{ID: "cilium", Signed: true, InSysfs: true}, {ID: "overlay", Signed: true, InSysfs: true}, {ID: "nvidia", Signed: true, InSysfs: true}}
 
 	if ComputeCohortID(baseLayout) == ComputeCohortID(gpuLayout) {
 		t.Fatal("nodes with different whitelisted GPU modules must belong to distinct cohorts")
@@ -804,5 +804,68 @@ func TestSignedAutoloadedModuleExemptVsUnsignedAndDKOM(t *testing.T) {
 	fpHiddenLoad := BuildFingerprint(layBase, evHiddenLoad, nil, 1)
 	if len(fpHiddenLoad.AnomalyReasons) == 0 || bytes.Equal(fpBase.DTables[0], fpHiddenLoad.DTables[0]) {
 		t.Fatalf("expected DKOM hidden load flagged and hashed even with AllowSignedAutoload=true, reasons=%v", fpHiddenLoad.AnomalyReasons)
+	}
+}
+
+func TestWhitelistRequiresSignedAndSrcVersionAndBlocksHiddenSpoof(t *testing.T) {
+	base := uint64(0xffffffff81000000)
+	wl, wlSrc := ParseWhitelist("cilium@ABC123, overlay")
+	if _, ok := wl["cilium"]; !ok || wlSrc["cilium"] != "ABC123" {
+		t.Fatalf("unexpected ParseWhitelist output: wl=%v src=%v", wl, wlSrc)
+	}
+	if _, ok := wl["overlay"]; !ok || wlSrc["overlay"] != "" {
+		t.Fatalf("unexpected overlay ParseWhitelist output: wl=%v src=%v", wl, wlSrc)
+	}
+
+	layClean := KernelLayout{
+		BaseAddr: base, EndAddr: base + 0x1400000, StaticBase: base,
+		ELFBuildID: "6.8.0-149", Arch: "amd64",
+		Modules:             []ModuleRange{{ID: "cilium", Base: 0xffffffffc0100000, Size: 0x10000, Signed: true, InSysfs: true, SrcVersion: "abc123"}},
+		Whitelist:           wl,
+		WhitelistSrcVersion: wlSrc,
+	}
+	evClean := []KernelTelemetryEvent{
+		{EventType: 2, Index: 0, Name: "cilium", PtrAddr: 0xffffffffc0100000},
+	}
+	fpClean := BuildFingerprint(layClean, evClean, nil, 1)
+	if len(fpClean.AnomalyReasons) != 0 {
+		t.Fatalf("expected signed cilium with matching srcversion to pass, got reasons=%v", fpClean.AnomalyReasons)
+	}
+	if len(fpClean.LoadedWhitelistedModules) != 1 || fpClean.LoadedWhitelistedModules[0] != "cilium" {
+		t.Fatalf("expected cilium in LoadedWhitelistedModules, got %v", fpClean.LoadedWhitelistedModules)
+	}
+
+	// 1. Unsigned rootkit spoofed as "cilium" must be flagged (taint 'E') and excluded from whitelist/CohortID.
+	layUnsigned := layClean
+	layUnsigned.Modules = []ModuleRange{{ID: "cilium", Base: 0xffffffffc0100000, Size: 0x10000, Signed: false, InSysfs: true, SrcVersion: "ABC123"}}
+	fpUnsigned := BuildFingerprint(layUnsigned, evClean, nil, 1)
+	if len(fpUnsigned.AnomalyReasons) == 0 || !strings.Contains(strings.Join(fpUnsigned.AnomalyReasons, ";"), "taint 'E'") {
+		t.Fatalf("expected unsigned module named cilium to be flagged with taint 'E', got %v", fpUnsigned.AnomalyReasons)
+	}
+	if len(fpUnsigned.LoadedWhitelistedModules) != 0 {
+		t.Fatalf("expected unsigned module excluded from LoadedWhitelistedModules, got %v", fpUnsigned.LoadedWhitelistedModules)
+	}
+
+	// 2. Signed module with mismatched srcversion must be flagged and excluded from whitelist.
+	layMismatch := layClean
+	layMismatch.Modules = []ModuleRange{{ID: "cilium", Base: 0xffffffffc0100000, Size: 0x10000, Signed: true, InSysfs: true, SrcVersion: "DEAD00"}}
+	fpMismatch := BuildFingerprint(layMismatch, evClean, nil, 1)
+	if len(fpMismatch.AnomalyReasons) == 0 || !strings.Contains(strings.Join(fpMismatch.AnomalyReasons, ";"), "srcversion mismatch") {
+		t.Fatalf("expected srcversion mismatch anomaly, got %v", fpMismatch.AnomalyReasons)
+	}
+	if len(fpMismatch.LoadedWhitelistedModules) != 0 {
+		t.Fatalf("expected mismatched srcversion module excluded from LoadedWhitelistedModules, got %v", fpMismatch.LoadedWhitelistedModules)
+	}
+
+	// 3. Hidden DKOM module named "cilium" must NOT be excused by Whitelist.
+	layNoMod := layClean
+	layNoMod.Modules = nil
+	evHiddenSpoof := []KernelTelemetryEvent{
+		{EventType: 9, Flags: 1, Name: "cilium", TimestampNs: 100},
+		{EventType: 10, AuxAddr: 200},
+	}
+	fpHidden := BuildFingerprint(layNoMod, evHiddenSpoof, nil, 1)
+	if len(fpHidden.AnomalyReasons) == 0 || !strings.Contains(strings.Join(fpHidden.AnomalyReasons, ";"), "DKOM hidden module load") {
+		t.Fatalf("expected hidden DKOM module named cilium to be flagged, got %v", fpHidden.AnomalyReasons)
 	}
 }

@@ -640,6 +640,7 @@ func readLoadedModules() ([]fingerprint.ModuleRange, error) {
 	defer f.Close()
 
 	taintMap := make(map[string]string)
+	srcVersionMap := make(map[string]string)
 	var sysfsSet map[string]struct{}
 	entries, dirErr := os.ReadDir("/sys/module")
 	if dirErr != nil {
@@ -651,13 +652,15 @@ func readLoadedModules() ([]fingerprint.ModuleRange, error) {
 				continue
 			}
 			sysfsSet[entry.Name()] = struct{}{}
-			taintRaw, err := os.ReadFile(filepath.Join("/sys/module", entry.Name(), "taint"))
-			if err == nil {
+			if taintRaw, err := os.ReadFile(filepath.Join("/sys/module", entry.Name(), "taint")); err == nil {
 				taintMap[entry.Name()] = strings.TrimSpace(string(taintRaw))
+			}
+			if srcRaw, err := os.ReadFile(filepath.Join("/sys/module", entry.Name(), "srcversion")); err == nil {
+				srcVersionMap[entry.Name()] = strings.TrimSpace(string(srcRaw))
 			}
 		}
 	}
-	return ParseProcModulesWithSysfs(f, taintMap, sysfsSet)
+	return ParseProcModulesWithSysfsAndSrcVersion(f, taintMap, srcVersionMap, sysfsSet)
 }
 
 func readProcStatFile() (ProcStatSample, error) {

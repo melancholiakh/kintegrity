@@ -15,11 +15,12 @@ import (
 
 // ModuleRange describes a loaded legitimate kernel module's virtual address bounds.
 type ModuleRange struct {
-	ID      string
-	Base    uint64
-	Size    uint64
-	Signed  bool
-	InSysfs bool
+	ID         string
+	Base       uint64
+	Size       uint64
+	Signed     bool
+	InSysfs    bool
+	SrcVersion string
 }
 
 // KernelLayout captures runtime memory boundaries used to strip KASLR entropy.
@@ -36,8 +37,53 @@ type KernelLayout struct {
 	Arch                string
 	Modules             []ModuleRange
 	Whitelist           map[string]struct{}
+	WhitelistSrcVersion map[string]string
 	AltMasks            map[string][]byte
 	AllowSignedAutoload bool // R6: true виключає Signed && InSysfs && !Anomaly модулі з dMod
+}
+
+// ParseWhitelist parses a comma-separated whitelist of "<name>" or "<name>@<srcversion>" entries.
+func ParseWhitelist(csv string) (map[string]struct{}, map[string]string) {
+	names := make(map[string]struct{})
+	srcVersions := make(map[string]string)
+	for _, entry := range strings.Split(csv, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if name, srcVer, ok := strings.Cut(entry, "@"); ok {
+			name = strings.TrimSpace(name)
+			srcVer = strings.TrimSpace(srcVer)
+			if name == "" {
+				continue
+			}
+			names[name] = struct{}{}
+			if srcVer != "" {
+				srcVersions[name] = srcVer
+			}
+		} else {
+			names[entry] = struct{}{}
+		}
+	}
+	return names, srcVersions
+}
+
+// IsModuleWhitelisted returns true only when mod is in Whitelist, signed (no taint 'E'),
+// present in sysfs, and matches any pinned srcversion in WhitelistSrcVersion.
+func IsModuleWhitelisted(mod ModuleRange, layout KernelLayout) bool {
+	if layout.Whitelist == nil {
+		return false
+	}
+	if _, ok := layout.Whitelist[mod.ID]; !ok {
+		return false
+	}
+	if !mod.Signed || !mod.InSysfs {
+		return false
+	}
+	if expected, pinned := layout.WhitelistSrcVersion[mod.ID]; pinned && expected != "" {
+		return mod.SrcVersion != "" && strings.EqualFold(mod.SrcVersion, expected)
+	}
+	return true
 }
 
 // AltMaskKey builds a table-scoped AltMasks key "<table_tag>:<slot_index>".
@@ -488,11 +534,11 @@ func ComputeCohortIDFromMeta(elfBuildID, arch, nodePool string, whitelistedMods 
 	return fmt.Sprintf("cohort-%x", sum[:6])
 }
 
-// ComputeCohortID delegates to ComputeCohortIDFromMeta using layout.Modules intersected with layout.Whitelist.
+// ComputeCohortID delegates to ComputeCohortIDFromMeta using layout.Modules verified against layout.Whitelist.
 func ComputeCohortID(layout KernelLayout) string {
 	var wl []string
 	for _, m := range layout.Modules {
-		if _, ok := layout.Whitelist[m.ID]; ok {
+		if IsModuleWhitelisted(m, layout) {
 			wl = append(wl, m.ID)
 		}
 	}
@@ -561,10 +607,8 @@ func BuildFingerprint(layout KernelLayout, events []KernelTelemetryEvent, dynMet
 
 	wlModules := make([]string, 0, len(layout.Modules))
 	for _, m := range layout.Modules {
-		if layout.Whitelist != nil {
-			if _, ok := layout.Whitelist[m.ID]; ok {
-				wlModules = append(wlModules, m.ID)
-			}
+		if IsModuleWhitelisted(m, layout) {
+			wlModules = append(wlModules, m.ID)
 		}
 	}
 	sort.Strings(wlModules)
@@ -628,9 +672,9 @@ func HashNamedModuleTable(tag string, entries []KernelTelemetryEvent, layout Ker
 			}
 			if !mod.Signed {
 				signedByte = 0
-				if _, wl := layout.Whitelist[ev.Name]; !wl {
-					reasons = append(reasons, fmt.Sprintf("%s[%s]: unsigned out-of-tree kernel module (taint 'E')", tag, ev.Name))
-				}
+				reasons = append(reasons, fmt.Sprintf("%s[%s]: unsigned out-of-tree kernel module (taint 'E')", tag, ev.Name))
+			} else if expected, pinned := layout.WhitelistSrcVersion[ev.Name]; pinned && expected != "" && !strings.EqualFold(mod.SrcVersion, expected) {
+				reasons = append(reasons, fmt.Sprintf("%s[%s]: whitelisted module srcversion mismatch (got %q, want %q)", tag, ev.Name, mod.SrcVersion, expected))
 			}
 			if ev.PtrAddr >= mod.Base && ev.PtrAddr < mod.Base+mod.Size {
 				norm = NormalizedPointer{Scope: mod.ID, Offset: ev.PtrAddr - mod.Base}
@@ -693,11 +737,6 @@ func detectHiddenLoadedModules(dMod []byte, modEvents, loadEvents []KernelTeleme
 		}
 		if _, ok := active[name]; ok {
 			continue
-		}
-		if layout.Whitelist != nil {
-			if _, ok := layout.Whitelist[name]; ok {
-				continue
-			}
 		}
 		hidden = append(hidden, name)
 	}

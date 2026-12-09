@@ -619,7 +619,9 @@ func (s *Server) ingestReport(_ context.Context, rep agent.SignedReport, now tim
 		return []verifier.ComparisonResult{res}, true
 	}
 
-	if oldCohort, hasOld := s.nodeCohort[node]; hasOld && oldCohort != cohortID {
+	oldCohort, hasOld := s.nodeCohort[node]
+	unexpectedCohortChange := hasOld && oldCohort != cohortID && !evalCfg.MaintenanceActive
+	if hasOld && oldCohort != cohortID {
 		s.evictFromCohortLocked(node, oldCohort)
 	} else if !hasOld {
 		s.nodeStatus.DeleteLabelValues(node, "unverified")
@@ -680,12 +682,21 @@ func (s *Server) ingestReport(_ context.Context, rep agent.SignedReport, now tim
 	for i := range results {
 		if results[i].NodeName == node {
 			results[i].IntegrityValid = true
+			if unexpectedCohortChange {
+				results[i].AnomalousComponents = append(results[i].AnomalousComponents, "cohort_migration")
+				if results[i].Status == verifier.StatusOK {
+					results[i].Status = verifier.StatusSuspicious
+					results[i].Reason = fmt.Sprintf("unexpected cohort change outside maintenance window (%s -> %s)", oldCohort, cohortID)
+				} else {
+					results[i].Reason = fmt.Sprintf("%s; unexpected cohort change (%s -> %s)", results[i].Reason, oldCohort, cohortID)
+				}
+			}
 		}
 		res := results[i]
 		if res.Status == verifier.StatusOK {
 			cleanNodes[res.NodeName] = struct{}{}
 		}
-		if warmupActive && res.Status == verifier.StatusSuspicious {
+		if warmupActive && res.Status == verifier.StatusSuspicious && !(unexpectedCohortChange && res.NodeName == node) {
 			continue
 		}
 		if evalCfg.MaintenanceActive && res.Status == verifier.StatusSuspicious && res.Reason == verifier.ReasonRollingUpdateInProgress {
@@ -1351,7 +1362,7 @@ func main() {
 	tlsKey := flag.String("tls-key", resolvePath("/etc/kintegrity/certs", "tls.key"), "Server TLS private key path")
 	tlsCA := flag.String("tls-ca", resolvePath("/etc/kintegrity/certs", "ca.crt"), "Client CA path for mutual TLS verification")
 	insecureDev := flag.Bool("insecure-dev", false, "Allow plaintext gRPC for local non-production testing only")
-	whitelistCSV := flag.String("whitelist", "cilium,overlay", "Comma-separated authoritative Control-Plane whitelisted kernel modules")
+	whitelistCSV := flag.String("whitelist", "cilium,overlay", "Comma-separated authoritative Control-Plane whitelisted kernel modules (name or name@srcversion)")
 	evalModeFlag := flag.String("eval-mode", string(verifier.EvalModeFull), "Cohort evaluation mode (full|local-only|quorum-only)")
 	requireBaselineColdStart := flag.Bool("require-baseline-coldstart", true, "Fail-safe cold-start divergence without F_ref/prevCohort to StatusSuspicious instead of inversion")
 	maintenanceDuration := flag.Duration("maintenance-duration", 0, "Initial declared kernel maintenance/livepatch window duration (0s = inactive)")
@@ -1394,12 +1405,7 @@ func main() {
 	if *maintenanceDuration > 0 {
 		srv.SetMaintenanceWindow(*maintenanceDuration)
 	}
-	wl := make(map[string]struct{})
-	for _, entry := range strings.Split(*whitelistCSV, ",") {
-		if trimmed := strings.TrimSpace(entry); trimmed != "" {
-			wl[trimmed] = struct{}{}
-		}
-	}
+	wl, _ := fingerprint.ParseWhitelist(*whitelistCSV)
 	srv.SetWhitelist(wl)
 	if *baselineFile != "" {
 		if err := srv.LoadBaselineFile(*baselineFile); err != nil {

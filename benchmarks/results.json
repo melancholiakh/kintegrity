@@ -423,11 +423,11 @@
       "tool": "Aqua Tracee",
       "detection_model": "eBPF поведінкові сигнатури та sys_enter/exit",
       "planes_covered": 2,
-      "planes_label": "2/5 (події sys_bpf/module_load, локальні сигнатури хуків)",
-      "dkom_detection": "Частково (локальні детектори без міжвузлового еталона)",
+      "planes_label": "2/5 (локальні детектори: hidden_kernel_module, hooked_syscall, ftrace_hook)",
+      "dkom_detection": "Так (локальний hidden_kernel_module, в т.ч. для попередньо завантаженого LKM)",
       "kaslr_resilient": false,
       "cross_node": false,
-      "live_eval": "Стенд (v0.24.1): виявив hidden_kernel_module, 0 hooked_syscall (x64_sys_call) і 0 на KoviD (22 ftrace-хуки)"
+      "live_eval": "Стенд (v0.24.1): виявив hidden_kernel_module (вкл. попередньо завантажений Diamorphine); 0 hooked_syscall для x64_sys_call (ftrace_hook не вмикався)"
     },
     {
       "tool": "CNCF Falco",

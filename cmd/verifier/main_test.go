@@ -2856,3 +2856,64 @@ func TestPromoteBaselineWithTargetBaselineWithoutPriorFRef(t *testing.T) {
 		t.Fatalf("expected maintenanceUntil cleared after 200 OK promotion")
 	}
 }
+
+func TestUnexpectedCohortChangeOutsideMaintenanceEmitsAlert(t *testing.T) {
+	keys := KeyStore{
+		NodeKeys: map[string][]byte{
+			"w1":    []byte("w1-secret-key-0123456789abcdefgh"),
+			"w2":    []byte("w2-secret-key-0123456789abcdefgh"),
+			"w-coh": []byte("w-coh-secret-key-0123456789abcde"),
+		},
+	}
+	var alerts []alerter.SIEMAlert
+	srv := NewServer(verifier.Config{}, 5*time.Second, keys, time.Second, func(ev alerter.SIEMAlert) {
+		alerts = append(alerts, ev)
+	}, nil)
+	srv.SetWarmup(time.Minute)
+	t0 := time.Now()
+
+	for _, n := range []string{"w1", "w2", "w-coh"} {
+		rep := buildNodePayload(n, 0xffffffff81000000, false, 1, keys.NodeKeys[n])
+		rep.Fingerprint.TimestampMs = uint64(t0.UnixMilli())
+		rep.HMACSignature = agent.ComputeReportHMAC(rep.Fingerprint, 1, keys.NodeKeys[n])
+		if _, ok := srv.ingestReport(context.Background(), rep, t0); !ok {
+			t.Fatalf("expected initial report for %s accepted", n)
+		}
+	}
+	if len(alerts) != 0 {
+		t.Fatalf("expected no alerts on initial 3-node cohort, got %+v", alerts)
+	}
+
+	// Cohort change outside maintenance window -> must emit alert with cohort_migration.
+	t1 := t0.Add(5 * time.Second)
+	rep2 := buildNodePayload("w-coh", 0xffffffff81000000, false, 2, keys.NodeKeys["w-coh"])
+	rep2.Fingerprint.LoadedWhitelistedModules = []string{"cilium"}
+	rep2.Fingerprint.CohortID = fingerprint.ComputeCohortIDFromMeta(rep2.Fingerprint.ELFBuildID, rep2.Fingerprint.Arch, rep2.Fingerprint.NodePool, rep2.Fingerprint.LoadedWhitelistedModules)
+	rep2.Fingerprint.TimestampMs = uint64(t1.UnixMilli())
+	rep2.HMACSignature = agent.ComputeReportHMAC(rep2.Fingerprint, 2, keys.NodeKeys["w-coh"])
+	res2, ok := srv.ingestReport(context.Background(), rep2, t1)
+	if !ok || len(res2) != 1 || res2[0].Status != verifier.StatusSuspicious {
+		t.Fatalf("expected StatusSuspicious on unexpected cohort change, got ok=%v res=%+v", ok, res2)
+	}
+	if len(alerts) != 1 || !strings.Contains(alerts[0].Reason, "unexpected cohort change") {
+		t.Fatalf("expected SIEM alert for unexpected cohort change, got %+v", alerts)
+	}
+
+	// Cohort change INSIDE maintenance window -> no unexpected cohort change alert.
+	alerts = nil
+	srv.SetMaintenanceWindow(2 * time.Minute)
+	t2 := t1.Add(5 * time.Second)
+	rep3 := buildNodePayload("w-coh", 0xffffffff81000000, false, 3, keys.NodeKeys["w-coh"])
+	rep3.Fingerprint.ELFBuildID = "6.8.0-151-new"
+	rep3.Fingerprint.CohortID = fingerprint.ComputeCohortIDFromMeta(rep3.Fingerprint.ELFBuildID, rep3.Fingerprint.Arch, rep3.Fingerprint.NodePool, rep3.Fingerprint.LoadedWhitelistedModules)
+	rep3.Fingerprint.TimestampMs = uint64(t2.UnixMilli())
+	rep3.HMACSignature = agent.ComputeReportHMAC(rep3.Fingerprint, 3, keys.NodeKeys["w-coh"])
+	if _, ok := srv.ingestReport(context.Background(), rep3, t2); !ok {
+		t.Fatal("expected maintenance cohort migration accepted")
+	}
+	for _, a := range alerts {
+		if strings.Contains(a.Reason, "unexpected cohort change") {
+			t.Fatalf("did not expect unexpected-cohort-change alert during maintenance: %+v", a)
+		}
+	}
+}

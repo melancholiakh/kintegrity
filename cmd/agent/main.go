@@ -287,7 +287,7 @@ func main() {
 	period := flag.Duration("period", 5*time.Second, "Snapshot collection interval")
 	verifierAddr := flag.String("verifier", "kintegrity-verifier.kintegrity-system.svc.cluster.local:8443", "Verifier gRPC host:port")
 	bpfObj := flag.String("bpf-obj", "/opt/kintegrity/kintegrity.bpf.o", "Compiled CO-RE eBPF ELF object path")
-	whitelistCSV := flag.String("whitelist", "cilium,overlay", "Comma-separated whitelisted kernel modules")
+	whitelistCSV := flag.String("whitelist", "cilium,overlay", "Comma-separated whitelisted kernel modules (name or name@srcversion)")
 	altMasksFile := flag.String("alt-masks-file", resolveDefaultPath("/etc/kintegrity/config", "alt_masks.json"), "Optional JSON map[<tag>:<slot>]hex of per-slot altinstructions bitmasks")
 	staticBaseFlag := flag.Uint64("static-base", 0, "Optional link-time _stext address A_static (0 = auto-detect per arch)")
 	hmacKeyFlag := flag.String("hmac-key", "", "HMAC signing key (prefer --hmac-key-file or KINTEGRITY_HMAC_KEY)")
@@ -319,13 +319,7 @@ func main() {
 		}
 	}
 
-	whitelist := make(map[string]struct{})
-	for _, mod := range strings.Split(*whitelistCSV, ",") {
-		mod = strings.TrimSpace(mod)
-		if mod != "" {
-			whitelist[mod] = struct{}{}
-		}
-	}
+	whitelist, whitelistSrcVersion := fingerprint.ParseWhitelist(*whitelistCSV)
 
 	altMasks, err := loadAltMasksFile(*altMasksFile)
 	if err != nil {
@@ -338,6 +332,7 @@ func main() {
 		NodePool:            *nodePool,
 		StaticBase:          *staticBaseFlag,
 		Whitelist:           whitelist,
+		WhitelistSrcVersion: whitelistSrcVersion,
 		AltMasks:            altMasks,
 		AllowSignedAutoload: *allowSignedAutoload,
 		DisableAsyncTrigger: *disableAsyncTrigger,
