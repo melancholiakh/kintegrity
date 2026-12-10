@@ -152,7 +152,8 @@ type Server struct {
 	alerter     *alerter.Alerter
 	k8sEvents   *alerter.K8sEventEmitter
 	insecureDev bool
-	whitelist   map[string]struct{} // nil = disabled (unit tests without explicit policy); non-nil = strict Control-Plane policy
+	whitelist           map[string]struct{} // nil = disabled (unit tests without explicit policy); non-nil = strict Control-Plane policy
+	whitelistSrcVersion map[string]string
 
 	mu                 sync.Mutex
 	maintenanceUntil   time.Time
@@ -289,6 +290,21 @@ func (s *Server) SetWhitelist(wl map[string]struct{}) {
 		cp[k] = struct{}{}
 	}
 	s.whitelist = cp
+}
+
+// SetWhitelistSrcVersions configures authoritative Control-Plane name@srcversion pinning.
+func (s *Server) SetWhitelistSrcVersions(src map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(src) == 0 {
+		s.whitelistSrcVersion = nil
+		return
+	}
+	cp := make(map[string]string, len(src))
+	for k, v := range src {
+		cp[k] = v
+	}
+	s.whitelistSrcVersion = cp
 }
 
 // SubmitReport handles unary gRPC SignedReport ingestion.
@@ -513,6 +529,13 @@ func (s *Server) ingestReport(_ context.Context, rep agent.SignedReport, now tim
 				if _, ok := s.whitelist[m]; !ok {
 					cohortPolicyViolation = true
 					break
+				}
+				if expected, pinned := s.whitelistSrcVersion[m]; pinned && expected != "" {
+					got := rep.Fingerprint.LoadedWhitelistedModuleSrcVersions[m]
+					if got == "" || !strings.EqualFold(got, expected) {
+						cohortPolicyViolation = true
+						break
+					}
 				}
 			}
 		}
@@ -1405,11 +1428,12 @@ func main() {
 	if *maintenanceDuration > 0 {
 		srv.SetMaintenanceWindow(*maintenanceDuration)
 	}
-	// Note: name@srcversion pinning is enforced locally by the node agent (TB1) because
-	// proto/telemetry.proto (KernelMetadata.loaded_whitelisted_modules) transmits module
-	// names without srcversion; full adaptive Ring 0 protection requires TPM 2.0 / Keylime.
-	wl, _ := fingerprint.ParseWhitelist(*whitelistCSV)
+	// Control Plane independently enforces both module names and pinned name@srcversion
+	// against HMAC-authenticated KernelMetadata.whitelisted_module_srcversions;
+	// full adaptive Ring 0 protection against /sys/module forgery still requires TPM 2.0 / Keylime.
+	wl, wlSrc := fingerprint.ParseWhitelist(*whitelistCSV)
 	srv.SetWhitelist(wl)
+	srv.SetWhitelistSrcVersions(wlSrc)
 	if *baselineFile != "" {
 		if err := srv.LoadBaselineFile(*baselineFile); err != nil {
 			log.Fatalf("load baseline file %s: %v", *baselineFile, err)

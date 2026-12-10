@@ -12,6 +12,7 @@ message KernelMetadata {
   string arch = 4;
   string node_pool = 5;
   repeated string loaded_whitelisted_modules = 6;
+  map<string, string> whitelisted_module_srcversions = 7;
 }
 
 // KernelFingerprint represents F_i(t) = <M_i, H_text, D_tables, P_vfs, E_dyn>.

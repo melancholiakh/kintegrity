@@ -265,6 +265,9 @@ func TestComputeReportHMACCoversAllKernelMetadata(t *testing.T) {
 	mutateAndCheck("LoadedWhitelistedModules", func(fp *fingerprint.Fingerprint) {
 		fp.LoadedWhitelistedModules = []string{"cilium", "evil_lkm"}
 	})
+	mutateAndCheck("LoadedWhitelistedModuleSrcVersions", func(fp *fingerprint.Fingerprint) {
+		fp.LoadedWhitelistedModuleSrcVersions = map[string]string{"overlay": "DEADBEEF"}
+	})
 }
 
 func TestNodeAgentSetKeyProviderHotRotation(t *testing.T) {

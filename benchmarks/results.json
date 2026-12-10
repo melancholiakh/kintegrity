@@ -247,13 +247,16 @@
       ]
     },
     "chrony_workload_soak_30m": {
-      "actual_seconds": 1832,
-      "ticks_delta": 1832,
+      "actual_seconds": 1827,
+      "ticks_delta": 1825,
       "new_alerts": 0,
       "events_dropped": 0,
+      "pod_churn_iters": 50,
+      "http_requests": 1000,
+      "http_200_ok": 1000,
       "clean_nodes_final": 5,
-      "min_final_offset_ms": 0.04,
-      "max_final_offset_ms": 0.071,
+      "min_final_offset_ms": 0.007,
+      "max_final_offset_ms": 0.018,
       "ntp_server": "chrony Stratum 10 (k8s-cp) -> Stratum 11 (5 workers)"
     },
     "live_r7_rolling_update": {
@@ -414,25 +417,25 @@
     },
     {
       "nodes": 12,
-      "cycle_ms_go": 0.0545
+      "cycle_ms_go": 0.055
     },
     {
       "nodes": 24,
-      "cycle_ms_go": 0.2167
+      "cycle_ms_go": 0.2233
     },
     {
       "nodes": 36,
-      "cycle_ms_go": 0.5078
+      "cycle_ms_go": 0.522
     },
     {
       "nodes": 50,
-      "cycle_ms_go": 0.9932
+      "cycle_ms_go": 0.996
     }
   ],
   "fingerprint_benchmark": {
     "events": 416,
-    "ns_per_op": 243219.0,
-    "ms_per_op": 0.2432
+    "ns_per_op": 241330.0,
+    "ms_per_op": 0.2413
   },
   "tools_comparison": [
     {

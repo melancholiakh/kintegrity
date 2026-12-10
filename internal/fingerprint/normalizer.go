@@ -119,8 +119,9 @@ type Fingerprint struct {
 	ELFBuildID               string    `json:"elf_build_id"`
 	KernelVer                string    `json:"kernel_ver"`
 	Arch                     string    `json:"arch"`
-	NodePool                 string    `json:"node_pool"`
-	LoadedWhitelistedModules []string  `json:"loaded_whitelisted_modules,omitempty"`
+	NodePool                           string            `json:"node_pool"`
+	LoadedWhitelistedModules           []string          `json:"loaded_whitelisted_modules,omitempty"`
+	LoadedWhitelistedModuleSrcVersions map[string]string `json:"loaded_whitelisted_module_srcversions,omitempty"`
 	HText                    [][]byte  `json:"h_text"`
 	DTables                  [][]byte  `json:"d_tables"`
 	PVFS                     [][]byte  `json:"p_vfs"`
@@ -611,21 +612,29 @@ func BuildFingerprint(layout KernelLayout, events []KernelTelemetryEvent, dynMet
 	reasons = append(reasons, rFtrace...)
 
 	wlModules := make([]string, 0, len(layout.Modules))
+	wlSrcVersions := make(map[string]string)
 	for _, m := range layout.Modules {
 		if IsModuleWhitelisted(m, layout) {
 			wlModules = append(wlModules, m.ID)
+			if m.SrcVersion != "" {
+				wlSrcVersions[m.ID] = m.SrcVersion
+			}
 		}
 	}
 	sort.Strings(wlModules)
+	if len(wlSrcVersions) == 0 {
+		wlSrcVersions = nil
+	}
 
 	return Fingerprint{
-		NodeName:                 layout.NodeName,
-		CohortID:                 ComputeCohortID(layout),
-		ELFBuildID:               layout.ELFBuildID,
-		KernelVer:                layout.KernelVer,
-		Arch:                     layout.Arch,
-		NodePool:                 layout.NodePool,
-		LoadedWhitelistedModules: wlModules,
+		NodeName:                           layout.NodeName,
+		CohortID:                           ComputeCohortID(layout),
+		ELFBuildID:                         layout.ELFBuildID,
+		KernelVer:                          layout.KernelVer,
+		Arch:                               layout.Arch,
+		NodePool:                           layout.NodePool,
+		LoadedWhitelistedModules:           wlModules,
+		LoadedWhitelistedModuleSrcVersions: wlSrcVersions,
 		HText:                    [][]byte{hText},
 		DTables:                  [][]byte{dTables},
 		PVFS:                     [][]byte{pVfs, pLsm},

@@ -383,6 +383,9 @@ def load_stage2_artifacts() -> dict:
     chr30_ticks_m = re.search(r"TICKS_DELTA=(\d+)", chr30_txt)
     chr30_alerts_m = re.search(r"NEW_ALERTS=(\d+)", chr30_txt)
     chr30_dropped_m = re.search(r"EVENTS_DROPPED=(\d+)", chr30_txt)
+    chr30_churn_m = re.search(r"POD_CHURN_ITERS=(\d+)", chr30_txt)
+    chr30_http_m = re.search(r"HTTP_REQUESTS=(\d+)", chr30_txt)
+    chr30_http200_m = re.search(r"HTTP_200_OK=(\d+)", chr30_txt)
     after_sec = chr30_txt.split("=== CHRONY SOURCES AFTER ===", 1)[1].split("=== FINAL CLUSTER STATUS ===", 1)[0]
     chr30_offsets_ms = [round(float(x) * 1000.0, 3) for x in re.findall(r"System time\s*:\s*([0-9.]+)\s+seconds", after_sec)]
     final_status_sec = chr30_txt.split("=== FINAL CLUSTER STATUS ===", 1)[1].strip()
@@ -397,6 +400,9 @@ def load_stage2_artifacts() -> dict:
         "ticks_delta": int(chr30_ticks_m.group(1)) if chr30_ticks_m else 0,
         "new_alerts": int(chr30_alerts_m.group(1)) if chr30_alerts_m else 0,
         "events_dropped": int(chr30_dropped_m.group(1)) if chr30_dropped_m else 0,
+        "pod_churn_iters": int(chr30_churn_m.group(1)) if chr30_churn_m else 0,
+        "http_requests": int(chr30_http_m.group(1)) if chr30_http_m else 0,
+        "http_200_ok": int(chr30_http200_m.group(1)) if chr30_http200_m else 0,
         "clean_nodes_final": clean_nodes_final,
         "min_final_offset_ms": min(chr30_offsets_ms) if chr30_offsets_ms else 0.0,
         "max_final_offset_ms": max(chr30_offsets_ms) if chr30_offsets_ms else 0.0,

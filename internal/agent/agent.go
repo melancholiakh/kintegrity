@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log"
 	"math"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -112,6 +113,19 @@ func ComputeReportHMAC(fp fingerprint.Fingerprint, counter uint64, hmacKey []byt
 	_, _ = mac.Write(cntBuf[:])
 	for _, mod := range fp.LoadedWhitelistedModules {
 		writeLengthPrefixedString(mac, mod)
+	}
+	binary.LittleEndian.PutUint32(cntBuf[:], uint32(len(fp.LoadedWhitelistedModuleSrcVersions)))
+	_, _ = mac.Write(cntBuf[:])
+	if len(fp.LoadedWhitelistedModuleSrcVersions) > 0 {
+		srcKeys := make([]string, 0, len(fp.LoadedWhitelistedModuleSrcVersions))
+		for k := range fp.LoadedWhitelistedModuleSrcVersions {
+			srcKeys = append(srcKeys, k)
+		}
+		sort.Strings(srcKeys)
+		for _, k := range srcKeys {
+			writeLengthPrefixedString(mac, k)
+			writeLengthPrefixedString(mac, fp.LoadedWhitelistedModuleSrcVersions[k])
+		}
 	}
 	var buf [8]byte
 	binary.LittleEndian.PutUint64(buf[:], counter)

@@ -811,9 +811,11 @@ run_chrony_soak_30m() {
   echo "=== [5b/5] 30-Min Chrony NTP Workload Soak ==="
   local out="$RAW_DIR/live_fp_chrony_workload_30m.txt"
   local soak_s="${CHRONY_SOAK_SECONDS:-1800}"
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=overlay","--eval-mode=full"]'
   wait_clean_cluster
+  ssh_cp "sudo kubectl delete service soak-nginx --ignore-not-found >/dev/null 2>&1 || true"
   ssh_cp "sudo kubectl create deployment soak-nginx --image=docker.io/library/nginx:alpine --replicas=2 >/dev/null 2>&1 || true"
-  ssh_cp "sudo kubectl expose deployment soak-nginx --port=80 --target-port=80 >/dev/null 2>&1 || true"
+  ssh_cp "sudo kubectl expose deployment soak-nginx --type=NodePort --port=80 --target-port=80 >/dev/null 2>&1 || true"
   ssh_cp "sudo kubectl rollout status deployment/soak-nginx --timeout=90s >/dev/null 2>&1 || true"
   local start_epoch soak_start metrics_before alerts_before ticks_before iter=0 http_reqs=0 http_ok=0
   start_epoch="$(ssh_cp 'date +%s')"
@@ -835,10 +837,10 @@ run_chrony_soak_30m() {
   while [ "$(($(ssh_cp 'date +%s') - start_epoch))" -lt "$soak_s" ]; do
     iter=$((iter + 1))
     ssh_cp "sudo kubectl run soak-load-${iter} --image=docker.io/rancher/mirrored-pause:3.6 --restart=Always >/dev/null 2>&1 || true"
-    local nginx_ip ok_batch
-    nginx_ip="$(ssh_cp "sudo kubectl get svc soak-nginx -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true")"
-    if [ -n "$nginx_ip" ]; then
-      ok_batch="$(ssh_cp "ok=0; for i in \$(seq 1 20); do code=\$(curl -s -o /dev/null -w '%{http_code}' http://${nginx_ip}:80/ || echo 000); if [ \"\$code\" = \"200\" ]; then ok=\$((ok+1)); fi; done; echo \$ok")"
+    local node_port ok_batch
+    node_port="$(ssh_cp "sudo kubectl get svc soak-nginx -o jsonpath='{.spec.ports[0].nodePort}' 2>/dev/null || true")"
+    if [ -n "$node_port" ]; then
+      ok_batch="$(ssh_cp "for i in \$(seq 1 20); do curl -s --max-time 2 -o /dev/null -w '%{http_code}\n' http://${W1_IP}:${node_port}/; done | grep -c '^200$' || true")"
       http_reqs=$((http_reqs + 20))
       http_ok=$((http_ok + ${ok_batch:-0}))
     fi

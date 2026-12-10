@@ -12,8 +12,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
+
+	"github.com/melancholiakh/kintegrity/internal/agent"
+	"github.com/melancholiakh/kintegrity/internal/fingerprint"
 )
 
 func writeSignedLeafPair(t *testing.T, dir, prefix, cn string, serial int64, caCert *x509.Certificate, caKey *ecdsa.PrivateKey) (certPath, keyPath string) {
@@ -177,5 +181,35 @@ func TestMTLSConfigHotCertificateRotationAndFallback(t *testing.T) {
 
 	if ss, cs := handshake(); ss != 11 || cs != 21 {
 		t.Fatalf("expected cached cert serials (11, 21) retained on corrupt reload, got (%d, %d)", ss, cs)
+	}
+}
+
+func TestReportProtoRoundTripWhitelistedSrcVersions(t *testing.T) {
+	in := agent.SignedReport{
+		Fingerprint: fingerprint.Fingerprint{
+			NodeName:                           "worker-01",
+			CohortID:                           "cohort-abc",
+			ELFBuildID:                         "build-1",
+			KernelVer:                          "6.8.0-149-generic",
+			Arch:                               "amd64",
+			NodePool:                           "general",
+			LoadedWhitelistedModules:           []string{"overlay"},
+			LoadedWhitelistedModuleSrcVersions: map[string]string{"overlay": "ABCD1234"},
+			HText:                              [][]byte{{1, 2}},
+			DTables:                            [][]byte{{3, 4}},
+			PVFS:                               [][]byte{{5, 6}},
+			EDyn:                               []float64{1.0, 2.0, 3.0},
+			TimestampMs:                        1700000000000,
+		},
+		MonotonicCounter: 7,
+		HMACSignature:    []byte("sig"),
+	}
+	pb := ReportToProto(in)
+	out, err := ProtoToReport(pb)
+	if err != nil {
+		t.Fatalf("ProtoToReport failed: %v", err)
+	}
+	if !reflect.DeepEqual(out.Fingerprint.LoadedWhitelistedModuleSrcVersions, in.Fingerprint.LoadedWhitelistedModuleSrcVersions) {
+		t.Fatalf("srcversions mismatch: got %v want %v", out.Fingerprint.LoadedWhitelistedModuleSrcVersions, in.Fingerprint.LoadedWhitelistedModuleSrcVersions)
 	}
 }

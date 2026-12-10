@@ -28,8 +28,9 @@ func ReportToProto(rep agent.SignedReport) *telemetrypb.SignedReport {
 				KernelRelease:            fp.KernelVer,
 				ElfBuildId:               fp.ELFBuildID,
 				Arch:                     fp.Arch,
-				NodePool:                 fp.NodePool,
-				LoadedWhitelistedModules: append([]string(nil), fp.LoadedWhitelistedModules...),
+				NodePool:                   fp.NodePool,
+				LoadedWhitelistedModules:   append([]string(nil), fp.LoadedWhitelistedModules...),
+				WhitelistedModuleSrcversions: cloneStringMap(fp.LoadedWhitelistedModuleSrcVersions),
 			},
 			HText:           cloneSlices(fp.HText),
 			DTables:         cloneSlices(fp.DTables),
@@ -58,8 +59,9 @@ func ProtoToReport(pb *telemetrypb.SignedReport) (agent.SignedReport, error) {
 			ELFBuildID:               meta.ElfBuildId,
 			KernelVer:                meta.KernelRelease,
 			Arch:                     meta.Arch,
-			NodePool:                 meta.NodePool,
-			LoadedWhitelistedModules: append([]string(nil), meta.LoadedWhitelistedModules...),
+			NodePool:                           meta.NodePool,
+			LoadedWhitelistedModules:           append([]string(nil), meta.LoadedWhitelistedModules...),
+			LoadedWhitelistedModuleSrcVersions: cloneStringMap(meta.WhitelistedModuleSrcversions),
 			HText:                    cloneSlices(pfp.HText),
 			DTables:        cloneSlices(pfp.DTables),
 			PVFS:           cloneSlices(pfp.PVfs),
@@ -232,6 +234,17 @@ func BuildServerTLS(certPath, keyPath, caPath string) (*tls.Config, error) {
 		ClientCAs:  pool,
 		ClientAuth: tls.RequireAndVerifyClientCert,
 	}, nil
+}
+
+func cloneStringMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 func cloneSlices(in [][]byte) [][]byte {

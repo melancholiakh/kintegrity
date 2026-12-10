@@ -957,6 +957,64 @@ func TestControlPlaneCohortIDAndWhitelistValidation(t *testing.T) {
 	}
 }
 
+func TestIngestReportEnforcesWhitelistSrcVersion(t *testing.T) {
+	key1 := []byte("0123456789abcdef0123456789abcdef")
+	srv := NewServer(verifier.Config{
+		StaticWeights: []float64{0.35, 0.30, 0.20, 0.15},
+		BehavWeights:  []float64{0.02, 0.02, 0.01},
+		MaxDynSpread:  []float64{100.0, 10000.0, 100.0},
+		Epsilon:       0.08,
+		ThetaDelta:    0.15,
+		MaxJitterMs:   2500,
+		MinEntropy:    0.15,
+	}, 5*time.Second, KeyStore{NodeKeys: map[string][]byte{"w1": key1}}, 60*time.Second, nil, nil)
+
+	wl, wlSrc := fingerprint.ParseWhitelist("overlay@ABCD1234")
+	srv.SetWhitelist(wl)
+	srv.SetWhitelistSrcVersions(wlSrc)
+
+	t0 := time.Now()
+	clean := buildNodePayload("w1", 0xffffffff81000000, false, 1, key1)
+	clean.Fingerprint.LoadedWhitelistedModules = []string{"overlay"}
+	clean.Fingerprint.LoadedWhitelistedModuleSrcVersions = map[string]string{"overlay": "abcd1234"}
+	clean.Fingerprint.CohortID = fingerprint.ComputeCohortIDFromMeta(clean.Fingerprint.ELFBuildID, clean.Fingerprint.Arch, clean.Fingerprint.NodePool, clean.Fingerprint.LoadedWhitelistedModules)
+	clean.Fingerprint.TimestampMs = uint64(t0.UnixMilli())
+	clean.HMACSignature = agent.ComputeReportHMAC(clean.Fingerprint, 1, key1)
+	srv.mu.Lock()
+	refCopy := clean.Fingerprint
+	srv.baselines[clean.Fingerprint.CohortID] = &refCopy
+	srv.mu.Unlock()
+
+	resOK, ok := srv.ingestReport(context.Background(), clean, t0)
+	if !ok || len(resOK) != 1 || !resOK[0].IntegrityValid || resOK[0].Status != verifier.StatusOK {
+		t.Fatalf("expected matching srcversion report accepted, got ok=%v res=%+v", ok, resOK)
+	}
+
+	missing := buildNodePayload("w1", 0xffffffff81000000, false, 2, key1)
+	missing.Fingerprint.LoadedWhitelistedModules = []string{"overlay"}
+	missing.Fingerprint.LoadedWhitelistedModuleSrcVersions = nil
+	missing.Fingerprint.CohortID = clean.Fingerprint.CohortID
+	missing.Fingerprint.EDyn = []float64{2.4, 1510.0, 18.5}
+	missing.Fingerprint.TimestampMs = uint64(t0.Add(5 * time.Second).UnixMilli())
+	missing.HMACSignature = agent.ComputeReportHMAC(missing.Fingerprint, 2, key1)
+	resMissing, ok := srv.ingestReport(context.Background(), missing, t0.Add(5*time.Second))
+	if !ok || len(resMissing) != 1 || resMissing[0].IntegrityValid || resMissing[0].Status != verifier.StatusCompromised {
+		t.Fatalf("expected missing srcversion rejected, got ok=%v res=%+v", ok, resMissing)
+	}
+
+	mismatch := buildNodePayload("w1", 0xffffffff81000000, false, 3, key1)
+	mismatch.Fingerprint.LoadedWhitelistedModules = []string{"overlay"}
+	mismatch.Fingerprint.LoadedWhitelistedModuleSrcVersions = map[string]string{"overlay": "BAD99999"}
+	mismatch.Fingerprint.CohortID = clean.Fingerprint.CohortID
+	mismatch.Fingerprint.EDyn = []float64{2.8, 1525.0, 19.0}
+	mismatch.Fingerprint.TimestampMs = uint64(t0.Add(10 * time.Second).UnixMilli())
+	mismatch.HMACSignature = agent.ComputeReportHMAC(mismatch.Fingerprint, 3, key1)
+	resMismatch, ok := srv.ingestReport(context.Background(), mismatch, t0.Add(10*time.Second))
+	if !ok || len(resMismatch) != 1 || resMismatch[0].IntegrityValid || resMismatch[0].Status != verifier.StatusCompromised {
+		t.Fatalf("expected mismatched srcversion rejected, got ok=%v res=%+v", ok, resMismatch)
+	}
+}
+
 type mockBidiStream struct {
 	grpc.ServerStream
 	ctx  context.Context
