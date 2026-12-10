@@ -1362,7 +1362,7 @@ func main() {
 	tlsKey := flag.String("tls-key", resolvePath("/etc/kintegrity/certs", "tls.key"), "Server TLS private key path")
 	tlsCA := flag.String("tls-ca", resolvePath("/etc/kintegrity/certs", "ca.crt"), "Client CA path for mutual TLS verification")
 	insecureDev := flag.Bool("insecure-dev", false, "Allow plaintext gRPC for local non-production testing only")
-	whitelistCSV := flag.String("whitelist", "cilium,overlay", "Comma-separated authoritative Control-Plane whitelisted kernel modules (name or name@srcversion)")
+	whitelistCSV := flag.String("whitelist", "overlay", "Comma-separated authoritative Control-Plane whitelisted kernel modules (name or name@srcversion)")
 	evalModeFlag := flag.String("eval-mode", string(verifier.EvalModeFull), "Cohort evaluation mode (full|local-only|quorum-only)")
 	requireBaselineColdStart := flag.Bool("require-baseline-coldstart", true, "Fail-safe cold-start divergence without F_ref/prevCohort to StatusSuspicious instead of inversion")
 	maintenanceDuration := flag.Duration("maintenance-duration", 0, "Initial declared kernel maintenance/livepatch window duration (0s = inactive)")
@@ -1405,6 +1405,9 @@ func main() {
 	if *maintenanceDuration > 0 {
 		srv.SetMaintenanceWindow(*maintenanceDuration)
 	}
+	// Note: name@srcversion pinning is enforced locally by the node agent (TB1) because
+	// proto/telemetry.proto (KernelMetadata.loaded_whitelisted_modules) transmits module
+	// names without srcversion; full adaptive Ring 0 protection requires TPM 2.0 / Keylime.
 	wl, _ := fingerprint.ParseWhitelist(*whitelistCSV)
 	srv.SetWhitelist(wl)
 	if *baselineFile != "" {

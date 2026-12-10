@@ -227,7 +227,7 @@ run_ablation() {
   # --- Mode A: local-only, pre-loaded LKM ---
   rollback_worker03
   pause_agent_w3
-  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=local-only"]'
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=overlay","--eval-mode=local-only"]'
   ssh_w3 "sudo insmod /tmp/diamorphine.ko"
   set_agent_args "worker-03" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true"]'
   resume_agent_w3
@@ -241,7 +241,7 @@ run_ablation() {
   # --- Mode B: quorum-only, pre-loaded LKM + --disable-async-trigger ---
   rollback_worker03
   pause_agent_w3
-  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=quorum-only"]'
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=overlay","--eval-mode=quorum-only"]'
   ssh_w3 "sudo insmod /tmp/diamorphine.ko"
   set_agent_args "worker-03" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true","--disable-async-trigger=true"]'
   resume_agent_w3
@@ -282,7 +282,7 @@ PY
   # --- Mode A2: local-only, live injection ---
   rollback_worker03
   set_agent_args "worker-03" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true"]'
-  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=local-only"]'
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=overlay","--eval-mode=local-only"]'
   wait_clean_cluster
   local sinceA2 t0A2 alertA2 latA2 stA2 fieldsA2
   sinceA2="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | wc -l")"
@@ -311,7 +311,7 @@ PY
 
   # --- Mode C: full, live injection ---
   rollback_worker03
-  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=full"]'
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=overlay","--eval-mode=full"]'
   wait_clean_cluster
   local sinceC t0C alertC latC stC fieldsC
   sinceC="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | wc -l")"
@@ -347,7 +347,7 @@ run_diamorphine_10trials() {
   for n in worker-01 worker-02 worker-04 worker-05; do
     set_agent_args "$n" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true"]'
   done
-  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=full"]'
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=overlay","--eval-mode=full"]'
   for trial in $(seq 1 10); do
     rollback_worker03
     if [ "$trial" -eq 1 ]; then
@@ -387,7 +387,7 @@ run_watchdog_10trials() {
 
   rollback_worker03
   sync_vm_clock_to_cp "$W2_IP"
-  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=1s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=full"]'
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=1s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=overlay","--eval-mode=full"]'
   wait_clean_cluster
 
   for trial in $(seq 1 10); do
@@ -459,7 +459,7 @@ run_tracee_and_kovid() {
   ssh_w3 "sudo rm -rf /opt/tracee /tmp/tracee /tmp/tracee-extract && mkdir -p /tmp/tracee-extract && tar -xzf /tmp/tracee-x86_64.v0.24.1.tar.gz -C /tmp/tracee-extract && sudo mv /tmp/tracee-extract/dist /opt/tracee && sudo mkdir -p /tmp/tracee/out && sudo chmod 777 /tmp/tracee /tmp/tracee/out"
 
   # 1 & 2. Tracee diamorphine.ko checks (only if diamorphine.ko is staged in /tmp/artifacts)
-  local tracee_cmd="sudo timeout -s INT 35s stdbuf -oL /opt/tracee/tracee-static --output json --events hidden_kernel_module,hooked_syscall,ftrace_hook,module_load,do_init_module"
+  local tracee_cmd="sudo timeout -s INT 50s stdbuf -oL /opt/tracee/tracee-static --output json --events hidden_kernel_module,hooked_syscall,ftrace_hook,module_load,do_init_module"
   if ssh_cp "test -f /tmp/artifacts/diamorphine.ko"; then
     {
       echo "### TRACEE LIVE INJECTION (diamorphine.ko on Linux $(ssh_w3 'uname -r'), with ftrace_hook) ###"
@@ -467,7 +467,7 @@ run_tracee_and_kovid() {
       echo "START_UTC=$(ssh_w3 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ')"
     } > "$tracee_out"
 
-    ssh_w3 "${tracee_cmd} > /tmp/tracee_live.log 2>&1 & TP=\$!; sleep 12; echo INJECT_UTC=\$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ); sudo insmod /tmp/diamorphine.ko; wait \$TP || true; cat /tmp/tracee_live.log" >> "$tracee_out"
+    ssh_w3 "${tracee_cmd} > /tmp/tracee_live.log 2>&1 & TP=\$!; for _ in \$(seq 1 25); do if grep -q '\"eventName\"' /tmp/tracee_live.log 2>/dev/null; then break; fi; sleep 1; done; sleep 2; echo INJECT_UTC=\$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ); sudo insmod /tmp/diamorphine.ko; wait \$TP || true; cat /tmp/tracee_live.log" >> "$tracee_out"
 
     # 2. Tracee pre-loaded diamorphine.ko
     {
@@ -479,22 +479,24 @@ run_tracee_and_kovid() {
 
     # 3. KoviD live insmod + kintegrity + Tracee check
     rollback_worker03
-    set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=full"]'
+    set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=overlay","--eval-mode=full"]'
     wait_clean_cluster
 
     scp "${SSH_OPTS[@]}" "${SSH_USER}@${CP_IP}:/tmp/artifacts/tracee-x86_64.v0.24.1.tar.gz" "${SSH_USER}@${W3_IP}:/tmp/" >/dev/null
     ssh_w3 "sudo rm -rf /opt/tracee /tmp/tracee /tmp/tracee-extract && mkdir -p /tmp/tracee-extract && tar -xzf /tmp/tracee-x86_64.v0.24.1.tar.gz -C /tmp/tracee-extract && sudo mv /tmp/tracee-extract/dist /opt/tracee && sudo mkdir -p /tmp/tracee/out && sudo chmod 777 /tmp/tracee /tmp/tracee/out"
   else
-    set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=full"]'
+    set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=overlay","--eval-mode=full"]'
   fi
 
+  local since_lines
+  since_lines="$(ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | wc -l")"
   {
     echo "### KOVID LIVE TEST ON worker-03 (Linux $(ssh_w3 'uname -r')) ###"
     echo "TRACEE_CMD=${tracee_cmd}"
-    ssh_w3 "${tracee_cmd} > /tmp/tracee_kovid.log 2>&1 & TP=\$!; sleep 12; echo INJECT_UTC=\$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ); set +e; sudo insmod /tmp/kovid.ko; echo INSMOD_RC=\$?; set -e; echo LSMOD_KOVID=\$(lsmod | grep -c kovid || true); echo TAINTED=\$(cat /proc/sys/kernel/tainted); wait \$TP || true"
-    sleep 12
+    ssh_w3 "${tracee_cmd} > /tmp/tracee_kovid.log 2>&1 & TP=\$!; for _ in \$(seq 1 25); do if grep -q '\"eventName\"' /tmp/tracee_kovid.log 2>/dev/null; then break; fi; sleep 1; done; sleep 2; echo INJECT_UTC=\$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ); set +e; sudo insmod /tmp/kovid.ko; echo INSMOD_RC=\$?; set -e; echo LSMOD_KOVID=\$(lsmod | grep -c kovid || true); echo TAINTED=\$(cat /proc/sys/kernel/tainted); wait \$TP || true"
+    sleep 8
     echo "=== KINTEGRITY VERIFIER ALERTS ==="
-    ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | grep '\"node\":\"worker-03\"'"
+    ssh_cp "sudo kubectl -n kintegrity-system logs deploy/kintegrity-verifier | tail -n +$((since_lines+1)) | grep '\"node\":\"worker-03\"'"
     echo "=== KINTEGRITY STATUS ==="
     fetch_status_json
     echo ""
@@ -520,7 +522,7 @@ run_kovid_10trials() {
   for n in worker-01 worker-02 worker-04 worker-05; do
     set_agent_args "$n" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true"]'
   done
-  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=full"]'
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=overlay","--eval-mode=full"]'
   for trial in $(seq 1 10); do
     rollback_worker03
     if [ "$trial" -eq 1 ]; then
@@ -568,7 +570,7 @@ run_fp_and_maintenance() {
   echo "=== [5/5] Live R6 (modprobe nf_tables/nft_quota), R7 (maintenance API), & Soak ==="
   local out="$RAW_DIR/live_fp_nf_tables_maintenance.txt"
   rollback_worker03
-  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=full"]'
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=overlay","--eval-mode=full"]'
 
   {
     echo "### 1. R6 REPRODUCTION: modprobe nf_tables + nft_quota on worker-04 with --allow-signed-autoload=false (all 5 workers) ###"
@@ -769,7 +771,7 @@ run_ablation_5trials() {
   for n in worker-01 worker-02 worker-04 worker-05; do
     set_agent_args "$n" '["--period=5s","--verifier=kintegrity-verifier.kintegrity-system.svc.cluster.local:8443","--allow-signed-autoload=true"]'
   done
-  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=cilium,overlay","--eval-mode=quorum-only"]'
+  set_verifier_args '["--grpc-addr=:8443","--metrics-addr=:9090","--period=5s","--warmup=15s","--suppress=2s","--hmac-keys-dir=/etc/kintegrity/hmac","--whitelist=overlay","--eval-mode=quorum-only"]'
   for trial in $(seq 1 5); do
     rollback_worker03
     pause_agent_w3
@@ -813,7 +815,7 @@ run_chrony_soak_30m() {
   ssh_cp "sudo kubectl create deployment soak-nginx --image=docker.io/library/nginx:alpine --replicas=2 >/dev/null 2>&1 || true"
   ssh_cp "sudo kubectl expose deployment soak-nginx --port=80 --target-port=80 >/dev/null 2>&1 || true"
   ssh_cp "sudo kubectl rollout status deployment/soak-nginx --timeout=90s >/dev/null 2>&1 || true"
-  local start_epoch soak_start metrics_before alerts_before ticks_before iter=0 http_reqs=0
+  local start_epoch soak_start metrics_before alerts_before ticks_before iter=0 http_reqs=0 http_ok=0
   start_epoch="$(ssh_cp 'date +%s')"
   soak_start="$(ssh_cp 'date -u +%Y-%m-%dT%H:%M:%S.%3NZ')"
   metrics_before="$(fetch_metrics_txt)"
@@ -821,16 +823,24 @@ run_chrony_soak_30m() {
   ticks_before="$(echo "$metrics_before" | awk '/^kintegrity_verify_cycle_duration_seconds_count/{print $NF+0}' | head -n1)"
   {
     echo "### CHRONY NTP + REALISTIC WORKLOAD SOAK (${soak_s}s) ###"
+    echo "=== SOAK NGINX PODS ==="
+    ssh_cp "sudo kubectl get pods -l app=soak-nginx -o wide"
+    echo "=== CHRONY SOURCES BEFORE ==="
+    for wip in "$W1_IP" "$W2_IP" "$W3_IP" "$W4_IP" "$W5_IP"; do
+      echo "--- $wip ---"
+      ssh "${SSH_OPTS[@]}" "${SSH_USER}@${wip}" "chronyc sources; chronyc tracking" || true
+    done
     echo "SOAK_START_UTC=$soak_start TARGET_SECONDS=$soak_s ALERTS_BEFORE=$alerts_before TICKS_BEFORE=${ticks_before:-0}"
   } > "$out"
   while [ "$(($(ssh_cp 'date +%s') - start_epoch))" -lt "$soak_s" ]; do
     iter=$((iter + 1))
     ssh_cp "sudo kubectl run soak-load-${iter} --image=docker.io/rancher/mirrored-pause:3.6 --restart=Always >/dev/null 2>&1 || true"
-    local nginx_ip
+    local nginx_ip ok_batch
     nginx_ip="$(ssh_cp "sudo kubectl get svc soak-nginx -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true")"
     if [ -n "$nginx_ip" ]; then
-      ssh_cp "for i in \$(seq 1 20); do curl -s -o /dev/null http://${nginx_ip}:80/ || true; done"
+      ok_batch="$(ssh_cp "ok=0; for i in \$(seq 1 20); do code=\$(curl -s -o /dev/null -w '%{http_code}' http://${nginx_ip}:80/ || echo 000); if [ \"\$code\" = \"200\" ]; then ok=\$((ok+1)); fi; done; echo \$ok")"
       http_reqs=$((http_reqs + 20))
+      http_ok=$((http_ok + ${ok_batch:-0}))
     fi
     ssh_w3 "sudo nft list ruleset >/dev/null 2>&1 || true"
     sleep 25
@@ -845,7 +855,12 @@ run_chrony_soak_30m() {
   ticks_after="$(echo "$metrics_after" | awk '/^kintegrity_verify_cycle_duration_seconds_count/{print $NF+0}' | head -n1)"
   dropped_after="$(echo "$metrics_after" | awk '/^kintegrity_k8s_events_dropped_total/{print $NF+0}' | head -n1)"
   {
-    echo "SOAK_END_UTC=$soak_end ACTUAL_SECONDS=$actual_s ALERTS_AFTER=$alerts_after NEW_ALERTS=$((alerts_after - alerts_before)) TICKS_DELTA=$(( ${ticks_after:-0} - ${ticks_before:-0} )) EVENTS_DROPPED=${dropped_after:-0} POD_CHURN_ITERS=${iter} HTTP_REQUESTS=${http_reqs}"
+    echo "SOAK_END_UTC=$soak_end ACTUAL_SECONDS=$actual_s ALERTS_AFTER=$alerts_after NEW_ALERTS=$((alerts_after - alerts_before)) TICKS_DELTA=$(( ${ticks_after:-0} - ${ticks_before:-0} )) EVENTS_DROPPED=${dropped_after:-0} POD_CHURN_ITERS=${iter} HTTP_REQUESTS=${http_reqs} HTTP_200_OK=${http_ok}"
+    echo "=== CHRONY SOURCES AFTER ==="
+    for wip in "$W1_IP" "$W2_IP" "$W3_IP" "$W4_IP" "$W5_IP"; do
+      echo "--- $wip ---"
+      ssh "${SSH_OPTS[@]}" "${SSH_USER}@${wip}" "chronyc tracking" || true
+    done
     echo "=== FINAL CLUSTER STATUS ==="
     fetch_status_json
   } >> "$out"

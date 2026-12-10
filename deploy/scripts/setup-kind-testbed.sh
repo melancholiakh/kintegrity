@@ -6,6 +6,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NS="kintegrity-system"
+IMAGE_TAG="${IMAGE_TAG:-v1.2.0}"
 TMP_CERT_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_CERT_DIR"' EXIT
 
@@ -30,13 +31,13 @@ EOF
 
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
   echo "[2/5] Building CO-RE eBPF object and container images..."
-  make -C "$ROOT_DIR" docker
+  make -C "$ROOT_DIR" IMAGE_TAG="$IMAGE_TAG" docker
 fi
 
 if command -v kind >/dev/null 2>&1 && kind get clusters | grep -qx "kintegrity"; then
   echo "[3/5] Loading images into kind cluster 'kintegrity'..."
-  kind load docker-image ghcr.io/melancholiakh/kintegrity-agent:v1.1.1 --name kintegrity
-  kind load docker-image ghcr.io/melancholiakh/kintegrity-verifier:v1.1.1 --name kintegrity
+  kind load docker-image "ghcr.io/melancholiakh/kintegrity-agent:${IMAGE_TAG}" --name kintegrity
+  kind load docker-image "ghcr.io/melancholiakh/kintegrity-verifier:${IMAGE_TAG}" --name kintegrity
 fi
 
 echo "[4/5] Applying Kubernetes Namespace, RBAC, and Verifier mTLS Secret..."

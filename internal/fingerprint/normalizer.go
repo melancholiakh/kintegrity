@@ -591,7 +591,7 @@ func BuildFingerprint(layout KernelLayout, events []KernelTelemetryEvent, dynMet
 	hText, rText := HashStructTable("core_text", textEvents, layout, masks)
 	dSys, rSys := HashStructTable("sys_call_table", syscallEvents, layout, masks)
 	dMod, rMod := HashNamedModuleTable("modules_list", modEvents, layout)
-	dMod, rDKOM := detectHiddenLoadedModules(dMod, modEvents, loadEvents, modScanEndNs, layout)
+	dMod, rDKOM := detectHiddenLoadedModules(dMod, modEvents, loadEvents, modScanEndNs)
 	dMod, rArea := detectHiddenModTreeModules(dMod, modEvents, modAreaEvents)
 	dIdt, rIdt := HashStructTable("idt_table", idtEvents, layout, masks)
 	dTables := foldDigestPair(foldDigestPair(dSys, dMod), dIdt)
@@ -707,7 +707,7 @@ func HashNamedModuleTable(tag string, entries []KernelTelemetryEvent, layout Ker
 	return h.Sum(nil), reasons
 }
 
-func detectHiddenLoadedModules(dMod []byte, modEvents, loadEvents []KernelTelemetryEvent, modScanEndNs uint64, layout KernelLayout) ([]byte, []string) {
+func detectHiddenLoadedModules(dMod []byte, modEvents, loadEvents []KernelTelemetryEvent, modScanEndNs uint64) ([]byte, []string) {
 	if len(loadEvents) == 0 {
 		return dMod, nil
 	}

@@ -221,10 +221,15 @@ def load_stage2_artifacts() -> dict:
                     ):
                         kovid_ftrace_hook_kovid_count += 1
 
+    post_inject_alerts = [dt_val for dt_val in kovid_alert_dts if kovid_inject_dt and dt_val >= kovid_inject_dt]
     kovid_first_lat = (
-        round((kovid_alert_dts[0] - kovid_inject_dt).total_seconds(), 2)
-        if kovid_inject_dt and kovid_alert_dts
-        else 0.0
+        round((post_inject_alerts[0] - kovid_inject_dt).total_seconds(), 2)
+        if kovid_inject_dt and post_inject_alerts
+        else (
+            round((kovid_alert_dts[0] - kovid_inject_dt).total_seconds(), 2)
+            if kovid_inject_dt and kovid_alert_dts
+            else 0.0
+        )
     )
 
     # Optional 10-trial KoviD repeatability CSV (Branch A when INSMOD_RC == 0)
@@ -852,7 +857,7 @@ def run_all() -> dict:
             "detection_model": "eBPF CO-RE + BLAKE3 міжвузловий кворум",
             "planes_covered": 5,
             "planes_label": "5/5 (.text/x64_sys_call, sys_call/IDT/modules, ftrace/kprobe, VFS, LSM)",
-            "dkom_detection": "Так (module_load/free + sysfs)",
+            "dkom_detection": "Так (module_load/free + sysfs; mod_tree у v1.2.0)",
             "kaslr_resilient": True,
             "cross_node": True,
             "live_eval": kint_live_eval,

@@ -378,6 +378,8 @@ struct mod_tree_walk_ctx {
 };
 
 static long mod_tree_walk_cb(__u32 idx, void *data) {
+    if (!bpf_core_type_exists(struct mod_tree_node___k))
+        return 1;
     struct mod_tree_walk_ctx *ctx = (struct mod_tree_walk_ctx *)data;
     __u64 curr = ctx->curr;
     if (!is_kernel_ptr(curr))
@@ -442,6 +444,9 @@ static long mod_tree_walk_cb(__u32 idx, void *data) {
 }
 
 static __always_inline void scan_mod_tree_plane(__u32 gen, __u32 *dropped) {
+    if (!bpf_core_type_exists(struct mod_tree_root___k) ||
+        !bpf_core_type_exists(struct mod_tree_node___k))
+        return;
     __u32 anchor = ANCHOR_MOD_TREE;
     __u64 *tree_addr = bpf_map_lookup_elem(&kernel_anchors, &anchor);
     if (!tree_addr || !is_kernel_ptr(*tree_addr))

@@ -163,12 +163,14 @@
       "node": "worker-03",
       "tracee_version": "v0.24.1",
       "events_emitted_diamorphine": [
-        "hidden_kernel_module",
-        "ftrace_hook"
+        "ftrace_hook",
+        "module_load",
+        "do_init_module",
+        "hidden_kernel_module"
       ],
       "hidden_kernel_module_detected": true,
       "hooked_syscall_count": 0,
-      "kovid_events_count": 25,
+      "kovid_events_count": 26,
       "kovid_ftrace_hook_count": 22,
       "kovid_events_emitted": [
         "ftrace_hook",
@@ -177,7 +179,7 @@
       ],
       "kintegrity_diamorphine_10trials": "10/10 (median 0.344s)",
       "kintegrity_kovid_10trials": "10/10 (median 0.355s)",
-      "kintegrity_kovid_transient_latency_s": 2.99
+      "kintegrity_kovid_transient_latency_s": 3.05
     },
     "kovid_live_attempt": {
       "node": "worker-03",
@@ -187,12 +189,12 @@
       "lsmod_count": 1,
       "tainted": 0,
       "kernel_load_failed_reason": "",
-      "detection_latency_s": 2.99,
-      "transient_detection_latency_s": 2.99,
-      "delta_i_min": 0.45,
-      "delta_i_max": 0.474,
+      "detection_latency_s": 3.05,
+      "transient_detection_latency_s": 3.05,
+      "delta_i_min": 0.175,
+      "delta_i_max": 0.473,
       "persistent_status": 1,
-      "persistent_delta_i": 0.4517,
+      "persistent_delta_i": 0.4504,
       "anomalous_components": [
         "modules_list[kovid]: module absent from /sys/module (sysfs DKOM)",
         "modules_list[kovid]: unsigned out-of-tree kernel module (taint 'E')"
@@ -202,7 +204,7 @@
         "module_load",
         "do_init_module"
       ],
-      "tracee_events_count": 25
+      "tracee_events_count": 26
     },
     "kovid_10trials": {
       "count": 10,
@@ -404,33 +406,33 @@
   "scaling": [
     {
       "nodes": 3,
-      "cycle_ms_go": 0.0025
+      "cycle_ms_go": 0.0027
     },
     {
       "nodes": 6,
-      "cycle_ms_go": 0.0119
+      "cycle_ms_go": 0.0127
     },
     {
       "nodes": 12,
-      "cycle_ms_go": 0.0507
+      "cycle_ms_go": 0.0545
     },
     {
       "nodes": 24,
-      "cycle_ms_go": 0.2117
+      "cycle_ms_go": 0.2167
     },
     {
       "nodes": 36,
-      "cycle_ms_go": 0.478
+      "cycle_ms_go": 0.5078
     },
     {
       "nodes": 50,
-      "cycle_ms_go": 0.9312
+      "cycle_ms_go": 0.9932
     }
   ],
   "fingerprint_benchmark": {
     "events": 416,
-    "ns_per_op": 232555.0,
-    "ms_per_op": 0.2326
+    "ns_per_op": 243219.0,
+    "ms_per_op": 0.2432
   },
   "tools_comparison": [
     {
@@ -438,7 +440,7 @@
       "detection_model": "eBPF CO-RE + BLAKE3 міжвузловий кворум",
       "planes_covered": 5,
       "planes_label": "5/5 (.text/x64_sys_call, sys_call/IDT/modules, ftrace/kprobe, VFS, LSM)",
-      "dkom_detection": "Так (module_load/free + sysfs)",
+      "dkom_detection": "Так (module_load/free + sysfs; mod_tree у v1.2.0)",
       "kaslr_resilient": true,
       "cross_node": true,
       "live_eval": "Стенд (v1.1.1): 10/10 Diamorphine (0,344 с), 10/10 KoviD (0,355 с), абляція quorum-only 5/5 (6,679 с), 5,0 год / 25,0 вузло-год (0 FP); 120 Go-сценаріїв (local-only v1.1.1 пропустив попередньо завантажений Diamorphine; mod_tree додано у v1.2.0)"
