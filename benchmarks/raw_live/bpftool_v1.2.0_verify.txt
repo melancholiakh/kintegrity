@@ -3,10 +3,11 @@ make: Entering directory '/tmp/kintegrity-verify'
 bpftool btf dump file /sys/kernel/btf/vmlinux format c > bpf/vmlinux.h
 clang -O2 -g -Wall -Werror -Wno-missing-declarations -target bpf -D__TARGET_ARCH_x86 -I./bpf -c bpf/kintegrity.bpf.c -o bpf/kintegrity.bpf.o
 sudo bpftool prog loadall bpf/kintegrity.bpf.o /sys/fs/bpf/kintegrity_verify
-sudo bpftool prog list | grep -E "trace_module_load|trace_sys_enter_bpf|audit_kernel_load_data|collect_kernel_snapshot" || true
+sudo bpftool prog list | grep -E "trace_module_load|trace_module_free|trace_sys_enter_bpf|audit_kernel_load_data|collect_kernel_snapshot" || true
 26: tracepoint  name trace_module_load  tag 7579f862b8b80bdd  gpl
+27: tracepoint  name trace_module_free  tag 38f82c581a4c0ecd  gpl
 28: tracepoint  name trace_sys_enter_bpf  tag aa93b500236fde34  gpl
 29: lsm  name audit_kernel_load_data  tag 2779e473bb192e88  gpl
-30: syscall  name collect_kernel_snapshot  tag ea9c245092e8ddac  gpl
+30: syscall  name collect_kernel_snapshot  tag cadb3c65fb29428a  gpl
 sudo rm -rf /sys/fs/bpf/kintegrity_verify
 make: Leaving directory '/tmp/kintegrity-verify'

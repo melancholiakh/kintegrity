@@ -23,7 +23,7 @@ bpf: bpf/vmlinux.h
 
 verify-bpf: bpf
 	sudo $(BPFTOOL) prog loadall bpf/kintegrity.bpf.o /sys/fs/bpf/kintegrity_verify
-	sudo $(BPFTOOL) prog list | grep -E "trace_module_load|trace_sys_enter_bpf|audit_kernel_load_data|collect_kernel_snapshot" || true
+	sudo $(BPFTOOL) prog list | grep -E "trace_module_load|trace_module_free|trace_sys_enter_bpf|audit_kernel_load_data|collect_kernel_snapshot" || true
 	sudo rm -rf /sys/fs/bpf/kintegrity_verify
 
 build:

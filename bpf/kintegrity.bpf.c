@@ -420,26 +420,32 @@ static long mod_tree_walk_cb(__u32 idx, void *data) {
         (const struct mod_tree_node___k *)((const char *)curr - ctx->mtn_node_off);
     __u64 mod_ptr = (__u64)BPF_CORE_READ(mtn, mod);
     if (is_kernel_ptr(mod_ptr)) {
-        struct kernel_telemetry_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
-        if (!e) {
-            ctx->dropped++;
-            return 1;
-        }
-        zero_event_slot(e);
-        e->event_type   = EVT_MODULE_AREA;
-        e->index        = ctx->emitted++;
-        e->aux_addr     = mod_ptr;
-        e->flags        = 8; /* mod_tree traversal for preloaded hidden LKMs */
-        e->snapshot_gen = ctx->gen;
         const struct module *mod = (const struct module *)mod_ptr;
-        bpf_core_read_str(e->name, sizeof(e->name), &mod->name);
+        bool is_live = true;
+        if (bpf_core_field_exists(mod->state)) {
+            is_live = (BPF_CORE_READ(mod, state) == MODULE_STATE_LIVE);
+        }
+        if (is_live) {
+            struct kernel_telemetry_event *e = bpf_ringbuf_reserve(&events, sizeof(*e), 0);
+            if (!e) {
+                ctx->dropped++;
+                return 1;
+            }
+            zero_event_slot(e);
+            e->event_type   = EVT_MODULE_AREA;
+            e->index        = ctx->emitted++;
+            e->aux_addr     = mod_ptr;
+            e->flags        = 8; /* mod_tree traversal for preloaded hidden LKMs */
+            e->snapshot_gen = ctx->gen;
+            bpf_core_read_str(e->name, sizeof(e->name), &mod->name);
 
-        __u64 text_base = 0;
-        __u32 text_size = 0;
-        read_module_text_mem(mod, &text_base, &text_size);
-        e->ptr_addr = text_base;
-        e->pid      = text_size;
-        bpf_ringbuf_submit(e, 0);
+            __u64 text_base = 0;
+            __u32 text_size = 0;
+            read_module_text_mem(mod, &text_base, &text_size);
+            e->ptr_addr = text_base;
+            e->pid      = text_size;
+            bpf_ringbuf_submit(e, 0);
+        }
     }
 
     if (is_kernel_ptr(right)) {
@@ -466,18 +472,23 @@ static __always_inline void scan_mod_tree_plane(__u32 gen, __u32 *dropped) {
     __u32 seq1 = 0;
     if (has_seq)
         seq1 = BPF_CORE_READ(mtr, root.seq.seqcount.sequence);
-    __u64 root_rb = (seq1 & 1)
+    __u32 tree_idx = seq1 & 1U;
+    __u64 root_rb = tree_idx
         ? (__u64)BPF_CORE_READ(mtr, root.tree[1].rb_node)
         : (__u64)BPF_CORE_READ(mtr, root.tree[0].rb_node);
     if (!is_kernel_ptr(root_rb))
         return;
+
+    __u32 base_off = bpf_core_field_offset(struct mod_tree_node___k, node)
+                   + bpf_core_field_offset(struct latch_tree_node___k, node);
+    __u32 mtn_node_off = base_off + (tree_idx ? bpf_core_type_size(struct rb_node) : 0U);
 
     struct mod_tree_walk_ctx ctx = {
         .curr = root_rb,
         .prev = 0,
         .gen = gen,
         .dropped = 0,
-        .mtn_node_off = bpf_core_field_offset(struct mod_tree_node___k, node),
+        .mtn_node_off = mtn_node_off,
         .emitted = 0,
     };
     bpf_loop(MAX_MOD_TREE_STEPS, mod_tree_walk_cb, &ctx, 0);
