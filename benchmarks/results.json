@@ -409,33 +409,33 @@
   "scaling": [
     {
       "nodes": 3,
-      "cycle_ms_go": 0.0027
+      "cycle_ms_go": 0.0029
     },
     {
       "nodes": 6,
-      "cycle_ms_go": 0.0127
+      "cycle_ms_go": 0.0202
     },
     {
       "nodes": 12,
-      "cycle_ms_go": 0.055
+      "cycle_ms_go": 0.0765
     },
     {
       "nodes": 24,
-      "cycle_ms_go": 0.2233
+      "cycle_ms_go": 0.3204
     },
     {
       "nodes": 36,
-      "cycle_ms_go": 0.522
+      "cycle_ms_go": 0.8182
     },
     {
       "nodes": 50,
-      "cycle_ms_go": 0.996
+      "cycle_ms_go": 1.1732
     }
   ],
   "fingerprint_benchmark": {
     "events": 416,
-    "ns_per_op": 241330.0,
-    "ms_per_op": 0.2413
+    "ns_per_op": 305438.0,
+    "ms_per_op": 0.3054
   },
   "tools_comparison": [
     {
@@ -462,7 +462,7 @@
       "tool": "Aqua Tracee",
       "detection_model": "eBPF поведінкові сигнатури та sys_enter/exit",
       "planes_covered": 2,
-      "planes_label": "2/5 (локальні детектори: hidden_kernel_module, hooked_syscall, ftrace_hook)",
+      "planes_label": "2/5 на Linux 6.8 (hidden_kernel_module, ftrace_hook; hooked_syscall не бачить x64_sys_call)",
       "dkom_detection": "Так (локальний hidden_kernel_module, в т.ч. для попередньо завантаженого LKM)",
       "kaslr_resilient": false,
       "cross_node": false,

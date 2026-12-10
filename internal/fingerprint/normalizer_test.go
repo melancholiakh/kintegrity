@@ -898,6 +898,18 @@ func TestPreloadedHiddenModuleInModTreeDetected(t *testing.T) {
 	if bytes.Equal(fpClean.DTables[0], fpHidden.DTables[0]) {
 		t.Fatal("expected preloaded mod_tree DKOM to mutate DTables digest")
 	}
+
+	// Name-spoofing DKOM: hidden module copies active module's name ("overlay") but has a distinct struct module AuxAddr.
+	evSpoofed := append(append([]KernelTelemetryEvent(nil), evBase...),
+		KernelTelemetryEvent{EventType: 11, Index: 1, Name: "overlay", PtrAddr: 0xffffffffc0f00000, AuxAddr: 0xffffffffc0f12340},
+	)
+	fpSpoofed := BuildFingerprint(lay, evSpoofed, nil, 1)
+	if len(fpSpoofed.AnomalyReasons) != 1 || !strings.Contains(fpSpoofed.AnomalyReasons[0], "preloaded DKOM") || !strings.Contains(fpSpoofed.AnomalyReasons[0], "0xffffffffc0f12340") {
+		t.Fatalf("expected name-spoofed mod_tree DKOM to be detected by AuxAddr, got %v", fpSpoofed.AnomalyReasons)
+	}
+	if bytes.Equal(fpClean.DTables[0], fpSpoofed.DTables[0]) {
+		t.Fatal("expected name-spoofed mod_tree DKOM to mutate DTables digest")
+	}
 }
 
 func TestAllowSignedAutoloadDoesNotBypassSrcVersionMismatch(t *testing.T) {

@@ -856,7 +856,6 @@ def run_all() -> dict:
         )
     else:
         kint_live_eval = f"Стенд (v1.1.1): {d10['detected_count']}/{d10['count']} Diamorphine ({d10_med_ua} с), абляція B ({ab5_med_ua} с), {soak_lbl} ({fp_m['soak_new_alerts']} FP); {total_go} Go-сценаріїв"
-    tracee_kovid_note = f"{tr_l['kovid_events_count']} на KoviD (22 ftrace-хуки)" if kov_l.get("persistent_loaded") else f"{tr_l['kovid_events_count']} на KoviD"
     tools_cmp = [
         {
             "tool": "kintegrity (розроблений)",
@@ -882,7 +881,7 @@ def run_all() -> dict:
             "tool": "Aqua Tracee",
             "detection_model": "eBPF поведінкові сигнатури та sys_enter/exit",
             "planes_covered": 2,
-            "planes_label": "2/5 (локальні детектори: hidden_kernel_module, hooked_syscall, ftrace_hook)",
+            "planes_label": "2/5 на Linux 6.8 (hidden_kernel_module, ftrace_hook; hooked_syscall не бачить x64_sys_call)",
             "dkom_detection": "Так (локальний hidden_kernel_module, в т.ч. для попередньо завантаженого LKM)",
             "kaslr_resilient": False,
             "cross_node": False,

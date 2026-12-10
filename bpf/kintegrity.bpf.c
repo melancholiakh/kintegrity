@@ -59,7 +59,16 @@ struct mod_tree_node___k {
     struct latch_tree_node___k node;
 } __attribute__((preserve_access_index));
 
+struct seqcount___k {
+    unsigned int sequence;
+} __attribute__((preserve_access_index));
+
+struct seqcount_latch___k {
+    struct seqcount___k seqcount;
+} __attribute__((preserve_access_index));
+
 struct latch_tree_root___k {
+    struct seqcount_latch___k seq;
     struct rb_root tree[2];
 } __attribute__((preserve_access_index));
 
@@ -453,7 +462,13 @@ static __always_inline void scan_mod_tree_plane(__u32 gen, __u32 *dropped) {
         return;
 
     const struct mod_tree_root___k *mtr = (const struct mod_tree_root___k *)(*tree_addr);
-    __u64 root_rb = (__u64)BPF_CORE_READ(mtr, root.tree[0].rb_node);
+    bool has_seq = bpf_core_field_exists(mtr->root.seq.seqcount.sequence);
+    __u32 seq1 = 0;
+    if (has_seq)
+        seq1 = BPF_CORE_READ(mtr, root.seq.seqcount.sequence);
+    __u64 root_rb = (seq1 & 1)
+        ? (__u64)BPF_CORE_READ(mtr, root.tree[1].rb_node)
+        : (__u64)BPF_CORE_READ(mtr, root.tree[0].rb_node);
     if (!is_kernel_ptr(root_rb))
         return;
 
@@ -466,6 +481,11 @@ static __always_inline void scan_mod_tree_plane(__u32 gen, __u32 *dropped) {
         .emitted = 0,
     };
     bpf_loop(MAX_MOD_TREE_STEPS, mod_tree_walk_cb, &ctx, 0);
+    if (has_seq) {
+        __u32 seq2 = BPF_CORE_READ(mtr, root.seq.seqcount.sequence);
+        if (seq2 != seq1 && ctx.dropped == 0)
+            ctx.dropped++;
+    }
     if (is_kernel_ptr(ctx.curr) && ctx.dropped == 0)
         ctx.dropped++;
     if (dropped && ctx.dropped)

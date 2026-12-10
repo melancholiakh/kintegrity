@@ -49,6 +49,7 @@ func TestParseKallsymsAndModulesAndBuildID(t *testing.T) {
 		"ffffffff83400500 D security_hook_heads",
 		"ffffffff83500600 b idt_table",
 		"ffffffff83600700 b kprobe_table",
+		"ffffffff83700800 D mod_tree",
 		"ffffffff81005900 T x64_sys_call",
 		"ffffffff81007200 T next_text_fn",
 		"ffffffff81100000 T commit_creds",
@@ -61,6 +62,9 @@ func TestParseKallsymsAndModulesAndBuildID(t *testing.T) {
 	}
 	if anchors.Stext != 0xffffffff81000000 || anchors.SyscallTable != 0xffffffff82600100 || anchors.ModulesHead != 0xffffffff83100200 {
 		t.Fatalf("unexpected parsed anchors: %+v", anchors)
+	}
+	if anchors.ModTree != 0xffffffff83700800 {
+		t.Fatalf("unexpected ModTree anchor: got 0x%x, want 0xffffffff83700800", anchors.ModTree)
 	}
 	if anchors.IDTTable != 0xffffffff83500600 || anchors.KprobeTable != 0xffffffff83600700 || anchors.X64Syscall != 0xffffffff81005900 || anchors.X64SyscallChunks != 200 || anchors.SyscallCount != 464 || anchors.CoreText[0] != 0xffffffff81100000 || anchors.CoreText[7] != 0xffffffff81200000 {
 		t.Fatalf("unexpected IDT/kprobe/x64_sys_call/syscall_count/core-text anchors: %+v", anchors)

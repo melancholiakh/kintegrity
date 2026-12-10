@@ -788,6 +788,7 @@ func detectHiddenModTreeModules(dMod []byte, modEvents, modAreaEvents []KernelTe
 		}
 	}
 
+	hasActivePtrs := len(activeByPtr) > 0
 	seenPtr := make(map[uint64]struct{}, len(modAreaEvents))
 	var hidden []string
 	var hiddenAddrs []uint64
@@ -799,10 +800,12 @@ func detectHiddenModTreeModules(dMod []byte, modEvents, modAreaEvents []KernelTe
 			continue
 		}
 		seenPtr[ev.AuxAddr] = struct{}{}
-		if _, ok := activeByPtr[ev.AuxAddr]; ok {
-			continue
-		}
-		if ev.Name != "" {
+		if hasActivePtrs {
+			if _, ok := activeByPtr[ev.AuxAddr]; ok {
+				continue
+			}
+		} else if ev.Name != "" {
+			// Fallback for synthetic tests without AuxAddr populated on EVT_MODULE_META.
 			if _, ok := activeByName[ev.Name]; ok {
 				continue
 			}
