@@ -191,7 +191,7 @@
       "kernel_load_failed_reason": "",
       "detection_latency_s": 3.05,
       "transient_detection_latency_s": 3.05,
-      "delta_i_min": 0.175,
+      "delta_i_min": 0.45,
       "delta_i_max": 0.473,
       "persistent_status": 1,
       "persistent_delta_i": 0.4504,
@@ -409,33 +409,33 @@
   "scaling": [
     {
       "nodes": 3,
-      "cycle_ms_go": 0.0029
+      "cycle_ms_go": 0.0042
     },
     {
       "nodes": 6,
-      "cycle_ms_go": 0.0202
+      "cycle_ms_go": 0.02
     },
     {
       "nodes": 12,
-      "cycle_ms_go": 0.0765
+      "cycle_ms_go": 0.0854
     },
     {
       "nodes": 24,
-      "cycle_ms_go": 0.3204
+      "cycle_ms_go": 0.311
     },
     {
       "nodes": 36,
-      "cycle_ms_go": 0.8182
+      "cycle_ms_go": 0.6789
     },
     {
       "nodes": 50,
-      "cycle_ms_go": 1.1732
+      "cycle_ms_go": 1.0327
     }
   ],
   "fingerprint_benchmark": {
     "events": 416,
-    "ns_per_op": 305438.0,
-    "ms_per_op": 0.3054
+    "ns_per_op": 305558.0,
+    "ms_per_op": 0.3056
   },
   "tools_comparison": [
     {

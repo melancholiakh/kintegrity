@@ -151,8 +151,7 @@ def load_stage2_artifacts() -> dict:
     with open(os.path.join(RAW_DIR, "kovid_worker03.txt"), encoding="utf-8-sig") as f:
         kovid_txt = f.read()
     kovid_inject_dt: dt.datetime | None = None
-    kovid_alert_dts: list[dt.datetime] = []
-    kovid_deltas: list[float] = []
+    kovid_alerts: list[tuple[dt.datetime, float]] = []
     kovid_tracee_events = 0
     kovid_ftrace_hook_kovid_count = 0
     kovid_tracee_event_names: list[str] = []
@@ -198,8 +197,7 @@ def load_stage2_artifacts() -> dict:
             kovid_dmesg_lines.append(line)
         elif line.startswith("{") and '"delta_i"' in line:
             obj = json.loads(line)
-            kovid_alert_dts.append(parse_iso_utc(obj["timestamp"]))
-            kovid_deltas.append(float(obj["delta_i"]))
+            kovid_alerts.append((parse_iso_utc(obj["timestamp"]), float(obj["delta_i"])))
 
     tracee_kovid_path = os.path.join(RAW_DIR, "tracee_kovid_worker03.txt")
     if os.path.exists(tracee_kovid_path):
@@ -221,16 +219,17 @@ def load_stage2_artifacts() -> dict:
                     ):
                         kovid_ftrace_hook_kovid_count += 1
 
-    post_inject_alerts = [dt_val for dt_val in kovid_alert_dts if kovid_inject_dt and dt_val >= kovid_inject_dt]
+    post_inject = [
+        (ts, d) for ts, d in kovid_alerts
+        if kovid_inject_dt is not None and ts >= kovid_inject_dt
+    ]
+    active_alerts = post_inject if post_inject else kovid_alerts
     kovid_first_lat = (
-        round((post_inject_alerts[0] - kovid_inject_dt).total_seconds(), 2)
-        if kovid_inject_dt and post_inject_alerts
-        else (
-            round((kovid_alert_dts[0] - kovid_inject_dt).total_seconds(), 2)
-            if kovid_inject_dt and kovid_alert_dts
-            else 0.0
-        )
+        round((active_alerts[0][0] - kovid_inject_dt).total_seconds(), 2)
+        if kovid_inject_dt and active_alerts
+        else 0.0
     )
+    active_deltas = [d for _, d in active_alerts]
 
     # Optional 10-trial KoviD repeatability CSV (Branch A when INSMOD_RC == 0)
     kovid_10trials: dict | None = None
@@ -290,8 +289,8 @@ def load_stage2_artifacts() -> dict:
         "kernel_load_failed_reason": kovid_fail_reason,
         "detection_latency_s": kovid_first_lat,
         "transient_detection_latency_s": kovid_first_lat,
-        "delta_i_min": round(min(kovid_deltas), 3) if kovid_deltas else 0.0,
-        "delta_i_max": round(max(kovid_deltas), 3) if kovid_deltas else 0.0,
+        "delta_i_min": round(min(active_deltas), 3) if active_deltas else 0.0,
+        "delta_i_max": round(max(active_deltas), 3) if active_deltas else 0.0,
         "persistent_status": kovid_persistent_status,
         "persistent_delta_i": kovid_persistent_delta,
         "anomalous_components": kovid_anom_components,
