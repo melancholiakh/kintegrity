@@ -290,6 +290,16 @@
           0.00249
         ]
       }
+    },
+    "v120_mod_tree_verify": {
+      "kernel": "6.8.0-149-generic",
+      "btf_mod_tree_present": true,
+      "clean_t11_count": 391,
+      "clean_t2_count": 111,
+      "clean_anomalies_count": 0,
+      "preloaded_t11_detected": true,
+      "preloaded_t2_present": false,
+      "preloaded_dkom_anomaly": true
     }
   },
   "per_rootkit": [
@@ -409,33 +419,33 @@
   "scaling": [
     {
       "nodes": 3,
-      "cycle_ms_go": 0.0042
+      "cycle_ms_go": 0.0031
     },
     {
       "nodes": 6,
-      "cycle_ms_go": 0.02
+      "cycle_ms_go": 0.0169
     },
     {
       "nodes": 12,
-      "cycle_ms_go": 0.0854
+      "cycle_ms_go": 0.087
     },
     {
       "nodes": 24,
-      "cycle_ms_go": 0.311
+      "cycle_ms_go": 0.3474
     },
     {
       "nodes": 36,
-      "cycle_ms_go": 0.6789
+      "cycle_ms_go": 0.7036
     },
     {
       "nodes": 50,
-      "cycle_ms_go": 1.0327
+      "cycle_ms_go": 1.4819
     }
   ],
   "fingerprint_benchmark": {
     "events": 416,
-    "ns_per_op": 305558.0,
-    "ms_per_op": 0.3056
+    "ns_per_op": 352117.0,
+    "ms_per_op": 0.3521
   },
   "tools_comparison": [
     {

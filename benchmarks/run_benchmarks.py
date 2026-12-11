@@ -419,6 +419,50 @@ def load_stage2_artifacts() -> dict:
         "live_fp_nf_tables_maintenance": live_fp_maint,
         "chrony_workload_soak_30m": chrony_workload_soak_30m,
         "live_r7_rolling_update": parse_live_r7_rolling_update(),
+        "v120_mod_tree_verify": parse_v120_mod_tree_verify(),
+    }
+
+
+def parse_v120_mod_tree_verify() -> dict | None:
+    p = os.path.join(RAW_DIR, "live_v120_mod_tree_verify.txt")
+    if not os.path.isfile(p):
+        return None
+    with open(p, encoding="utf-8-sig") as f:
+        txt = f.read()
+    btf_sec = txt.split("### 1. BTF mod_tree TYPE CHECK ON worker-03 ###")[-1].split("### 2.")[0]
+    kernel = ""
+    for line in btf_sec.splitlines():
+        s = line.strip()
+        if s and not s.startswith("["):
+            kernel = s
+            break
+    btf_present = "STRUCT 'mod_tree_root'" in txt and "STRUCT 'mod_tree_node'" in txt
+    clean_m = re.search(r"CLEAN_T11_COUNT=(\d+)\s+CLEAN_T2_COUNT=(\d+)\s+CLEAN_ANOMALIES_COUNT=(\d+)", txt)
+    if not clean_m:
+        raise ValueError("live_v120_mod_tree_verify.txt missing CLEAN_T11_COUNT/CLEAN_T2_COUNT/CLEAN_ANOMALIES_COUNT")
+    clean_t11 = int(clean_m.group(1))
+    clean_t2 = int(clean_m.group(2))
+    clean_anom = int(clean_m.group(3))
+
+    pre_t11_m = re.search(r"^PRELOADED_T11_DIAMORPHINE=(.+)$", txt, flags=re.MULTILINE)
+    pre_t2_m = re.search(r"^PRELOADED_T2_DIAMORPHINE=(.+)$", txt, flags=re.MULTILINE)
+    pre_anom_m = re.search(r"^PRELOADED_DKOM_ANOMALY=(.+)$", txt, flags=re.MULTILINE)
+    pre_t11 = bool(pre_t11_m and pre_t11_m.group(1).strip() != "NONE" and "diamorphine" in pre_t11_m.group(1))
+    pre_t2 = bool(pre_t2_m and pre_t2_m.group(1).strip() != "NONE")
+    pre_dkom = bool(pre_anom_m and "preloaded DKOM" in pre_anom_m.group(1))
+
+    if clean_t11 == 0 or not pre_dkom:
+        raise ValueError(f"live_v120_mod_tree_verify.txt failed fail-closed gate: clean_t11={clean_t11}, pre_dkom={pre_dkom}")
+
+    return {
+        "kernel": kernel,
+        "btf_mod_tree_present": btf_present,
+        "clean_t11_count": clean_t11,
+        "clean_t2_count": clean_t2,
+        "clean_anomalies_count": clean_anom,
+        "preloaded_t11_detected": pre_t11,
+        "preloaded_t2_present": pre_t2,
+        "preloaded_dkom_anomaly": pre_dkom,
     }
 
 

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -347,39 +348,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("poll snapshot: %v", err)
 		}
-		lay := collector.Layout()
-		sort.Slice(events, func(i, j int) bool {
-			if events[i].EventType != events[j].EventType {
-				return events[i].EventType < events[j].EventType
-			}
-			if events[i].Name != events[j].Name {
-				return events[i].Name < events[j].Name
-			}
-			return events[i].Index < events[j].Index
-		})
-		byModID := make(map[string]fingerprint.ModuleRange, len(lay.Modules))
-		for _, m := range lay.Modules {
-			byModID[m.ID] = m
-		}
-		fmt.Printf("NODE=%s COHORT=%s STEXT=0x%x ETEXT=0x%x STATIC=0x%x DYN=%v\n",
-			lay.NodeName, fingerprint.ComputeCohortID(lay), lay.BaseAddr, lay.EndAddr, lay.StaticBase, dyn)
-		for _, ev := range events {
-			if ev.EventType == 6 {
-				continue
-			}
-			var norm fingerprint.NormalizedPointer
-			if ev.EventType == 2 && ev.Name != "" {
-				if m, ok := byModID[ev.Name]; ok && ev.PtrAddr >= m.Base && ev.PtrAddr < m.Base+m.Size {
-					norm = fingerprint.NormalizedPointer{Scope: m.ID, Offset: ev.PtrAddr - m.Base}
-				} else {
-					norm = fingerprint.NormalizePointer(ev.PtrAddr, lay)
-				}
-			} else {
-				norm = fingerprint.NormalizePointer(ev.PtrAddr, lay)
-			}
-			fmt.Printf("T=%d I=%d NAME=%s SCOPE=%s OFF=0x%x PROLOGUE=%s\n",
-				ev.EventType, ev.Index, ev.Name, norm.Scope, norm.Offset, hex.EncodeToString(ev.Prologue[:]))
-		}
+		formatSnapshotDump(os.Stdout, collector.Layout(), events, dyn)
 		return
 	}
 
@@ -435,5 +404,45 @@ func main() {
 		*nodeName, *period, uint64(kaslrDelta), target, !*insecureDev, *bpfObj)
 	if err := ag.Run(ctx); err != nil && err != context.Canceled {
 		log.Fatalf("agent stopped with error: %v", err)
+	}
+}
+
+func formatSnapshotDump(w io.Writer, lay fingerprint.KernelLayout, events []fingerprint.KernelTelemetryEvent, dyn []float64) {
+	sorted := append([]fingerprint.KernelTelemetryEvent(nil), events...)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].EventType != sorted[j].EventType {
+			return sorted[i].EventType < sorted[j].EventType
+		}
+		if sorted[i].Name != sorted[j].Name {
+			return sorted[i].Name < sorted[j].Name
+		}
+		return sorted[i].Index < sorted[j].Index
+	})
+	byModID := make(map[string]fingerprint.ModuleRange, len(lay.Modules))
+	for _, m := range lay.Modules {
+		byModID[m.ID] = m
+	}
+	fmt.Fprintf(w, "NODE=%s COHORT=%s STEXT=0x%x ETEXT=0x%x STATIC=0x%x DYN=%v\n",
+		lay.NodeName, fingerprint.ComputeCohortID(lay), lay.BaseAddr, lay.EndAddr, lay.StaticBase, dyn)
+	for _, ev := range sorted {
+		if ev.EventType == 6 {
+			continue
+		}
+		var norm fingerprint.NormalizedPointer
+		if ev.EventType == 2 && ev.Name != "" {
+			if m, ok := byModID[ev.Name]; ok && ev.PtrAddr >= m.Base && ev.PtrAddr < m.Base+m.Size {
+				norm = fingerprint.NormalizedPointer{Scope: m.ID, Offset: ev.PtrAddr - m.Base}
+			} else {
+				norm = fingerprint.NormalizePointer(ev.PtrAddr, lay)
+			}
+		} else {
+			norm = fingerprint.NormalizePointer(ev.PtrAddr, lay)
+		}
+		fmt.Fprintf(w, "T=%d I=%d NAME=%s SCOPE=%s OFF=0x%x AUX=0x%x PROLOGUE=%s\n",
+			ev.EventType, ev.Index, ev.Name, norm.Scope, norm.Offset, ev.AuxAddr, hex.EncodeToString(ev.Prologue[:]))
+	}
+	fp := fingerprint.BuildFingerprint(lay, sorted, dyn, uint64(time.Now().UnixMilli()))
+	for _, reason := range fp.AnomalyReasons {
+		fmt.Fprintf(w, "ANOMALY=%s\n", reason)
 	}
 }

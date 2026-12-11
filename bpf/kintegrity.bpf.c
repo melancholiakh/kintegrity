@@ -728,8 +728,8 @@ int collect_kernel_snapshot(void *ctx) {
     scan_ptr_plane(ANCHOR_SYSCALL_TBL, EVT_SYSCALL_ENTRY, syscall_bound, gen, &dropped);
     scan_idt_plane(gen, &dropped);
     scan_modules_plane(MAX_MODULE_SCAN, gen, &dropped);
-    scan_mod_tree_plane(gen, &dropped);
     __u64 mod_scan_end_ns = bpf_ktime_get_ns();
+    scan_mod_tree_plane(gen, &dropped);
     scan_ftrace_plane(MAX_PTR_TABLE_SCAN, gen, &dropped);
     scan_kprobe_plane(gen, &dropped);
     scan_vfs_file_ops(gen, &dropped);

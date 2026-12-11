@@ -941,3 +941,70 @@ func TestAllowSignedAutoloadDoesNotBypassSrcVersionMismatch(t *testing.T) {
 		t.Fatal("expected AllowSignedAutoload=true NOT to skip DTables hashing on srcversion mismatch")
 	}
 }
+
+func TestModTreeDefersLateModprobeRaceButCatchesPreloadedAndNameSpoof(t *testing.T) {
+	base := uint64(0xffffffff81000000)
+	lay := KernelLayout{
+		BaseAddr: base, EndAddr: base + 0x1400000, StaticBase: base,
+		ELFBuildID: "6.8.0-149", Arch: "amd64",
+		Modules: []ModuleRange{
+			{ID: "overlay", Base: 0xffffffffc0100000, Size: 0x10000, Signed: true, InSysfs: true},
+		},
+		Whitelist: map[string]struct{}{"overlay": {}},
+	}
+	evBase := []KernelTelemetryEvent{
+		{EventType: 2, Index: 0, Name: "overlay", PtrAddr: 0xffffffffc0100000, AuxAddr: 0xffffffffc0105000},
+		{EventType: 11, Index: 0, Name: "overlay", PtrAddr: 0xffffffffc0100000, AuxAddr: 0xffffffffc0105000},
+	}
+	fpClean := BuildFingerprint(lay, append(append([]KernelTelemetryEvent(nil), evBase...),
+		KernelTelemetryEvent{EventType: 10, AuxAddr: 1500, SnapshotGen: 1},
+	), nil, 1)
+	if len(fpClean.AnomalyReasons) != 0 {
+		t.Fatalf("expected clean baseline, got reasons=%v", fpClean.AnomalyReasons)
+	}
+
+	// 1. Legitimate modprobe between scan_modules_plane and scan_mod_tree_plane:
+	// present in modAreaEvents (EventType 11), absent from modEvents (EventType 2),
+	// with EventType 9 (Flags=1, TimestampNs=2000 > modScanEndNs=1500) -> 0 anomalies, unchanged DTables.
+	evLateRace := append(append([]KernelTelemetryEvent(nil), evBase...),
+		KernelTelemetryEvent{EventType: 11, Index: 1, Name: "br_netfilter", PtrAddr: 0xffffffffc0200000, AuxAddr: 0xffffffffc0205000},
+		KernelTelemetryEvent{EventType: 9, Flags: 1, Name: "br_netfilter", TimestampNs: 2000},
+		KernelTelemetryEvent{EventType: 10, AuxAddr: 1500, SnapshotGen: 1},
+	)
+	fpLateRace := BuildFingerprint(lay, evLateRace, nil, 1)
+	if len(fpLateRace.AnomalyReasons) != 0 {
+		t.Fatalf("expected late modprobe race in mod_tree to be deferred (0 anomalies), got %v", fpLateRace.AnomalyReasons)
+	}
+	if !bytes.Equal(fpClean.DTables[0], fpLateRace.DTables[0]) {
+		t.Fatal("expected deferred late modprobe race NOT to mutate DTables")
+	}
+
+	// 2. Preloaded DKOM loaded before scan_modules_plane (TimestampNs=1200 <= 1500) -> preloaded DKOM + mutated DTables.
+	evPreloaded := append(append([]KernelTelemetryEvent(nil), evBase...),
+		KernelTelemetryEvent{EventType: 11, Index: 1, Name: "diamorphine", PtrAddr: 0xffffffffc0e00000, AuxAddr: 0xffffffffc0e12140},
+		KernelTelemetryEvent{EventType: 9, Flags: 1, Name: "diamorphine", TimestampNs: 1200},
+		KernelTelemetryEvent{EventType: 10, AuxAddr: 1500, SnapshotGen: 1},
+	)
+	fpPreloaded := BuildFingerprint(lay, evPreloaded, nil, 1)
+	if len(fpPreloaded.AnomalyReasons) == 0 || !strings.Contains(strings.Join(fpPreloaded.AnomalyReasons, ";"), "preloaded DKOM") {
+		t.Fatalf("expected preloaded DKOM reason, got %v", fpPreloaded.AnomalyReasons)
+	}
+	if bytes.Equal(fpClean.DTables[0], fpPreloaded.DTables[0]) {
+		t.Fatal("expected preloaded DKOM to mutate DTables")
+	}
+
+	// 3. Name-spoofing DKOM copying active module name ("overlay") with distinct AuxAddr,
+	// even if a late EventType 9 load event exists after modScanEndNs -> preloaded DKOM + mutated DTables.
+	evSpoofed := append(append([]KernelTelemetryEvent(nil), evBase...),
+		KernelTelemetryEvent{EventType: 11, Index: 1, Name: "overlay", PtrAddr: 0xffffffffc0f00000, AuxAddr: 0xffffffffc0f12340},
+		KernelTelemetryEvent{EventType: 9, Flags: 1, Name: "overlay", TimestampNs: 2000},
+		KernelTelemetryEvent{EventType: 10, AuxAddr: 1500, SnapshotGen: 1},
+	)
+	fpSpoofed := BuildFingerprint(lay, evSpoofed, nil, 1)
+	if len(fpSpoofed.AnomalyReasons) == 0 || !strings.Contains(strings.Join(fpSpoofed.AnomalyReasons, ";"), "preloaded DKOM") {
+		t.Fatalf("expected name-spoofing DKOM to trigger preloaded DKOM, got %v", fpSpoofed.AnomalyReasons)
+	}
+	if bytes.Equal(fpClean.DTables[0], fpSpoofed.DTables[0]) {
+		t.Fatal("expected name-spoofing DKOM to mutate DTables")
+	}
+}

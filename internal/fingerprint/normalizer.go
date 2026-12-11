@@ -593,7 +593,7 @@ func BuildFingerprint(layout KernelLayout, events []KernelTelemetryEvent, dynMet
 	dSys, rSys := HashStructTable("sys_call_table", syscallEvents, layout, masks)
 	dMod, rMod := HashNamedModuleTable("modules_list", modEvents, layout)
 	dMod, rDKOM := detectHiddenLoadedModules(dMod, modEvents, loadEvents, modScanEndNs)
-	dMod, rArea := detectHiddenModTreeModules(dMod, modEvents, modAreaEvents)
+	dMod, rArea := detectHiddenModTreeModules(dMod, modEvents, modAreaEvents, loadEvents, modScanEndNs)
 	dIdt, rIdt := HashStructTable("idt_table", idtEvents, layout, masks)
 	dTables := foldDigestPair(foldDigestPair(dSys, dMod), dIdt)
 	pVfs, rVfs := HashStructTable("vfs_file_ops", vfsEvents, layout, masks)
@@ -773,7 +773,16 @@ func detectHiddenLoadedModules(dMod []byte, modEvents, loadEvents []KernelTeleme
 
 // detectHiddenModTreeModules cross-checks EVT_MODULE_AREA (mod_tree) entries against active
 // EVT_MODULE_META (modules list) entries to catch preloaded DKOM-hidden LKMs.
-func detectHiddenModTreeModules(dMod []byte, modEvents, modAreaEvents []KernelTelemetryEvent) ([]byte, []string) {
+// Legitimate modprobe loads occurring between scan_modules_plane and scan_mod_tree_plane
+// (TimestampNs > modScanEndNs) are deferred to the next snapshot unless the module name
+// already exists in activeByName (name-spoofing DKOM).
+func detectHiddenModTreeModules(
+	dMod []byte,
+	modEvents []KernelTelemetryEvent,
+	modAreaEvents []KernelTelemetryEvent,
+	loadEvents []KernelTelemetryEvent,
+	modScanEndNs uint64,
+) ([]byte, []string) {
 	if len(modAreaEvents) == 0 {
 		return dMod, nil
 	}
@@ -785,6 +794,16 @@ func detectHiddenModTreeModules(dMod []byte, modEvents, modAreaEvents []KernelTe
 		}
 		if ev.Name != "" {
 			activeByName[ev.Name] = struct{}{}
+		}
+	}
+
+	var lateLoaded map[string]struct{}
+	if modScanEndNs > 0 && len(loadEvents) > 0 {
+		lateLoaded = make(map[string]struct{})
+		for _, ev := range loadEvents {
+			if ev.Name != "" && ev.Flags == 1 && ev.TimestampNs > modScanEndNs {
+				lateLoaded[ev.Name] = struct{}{}
+			}
 		}
 	}
 
@@ -808,6 +827,13 @@ func detectHiddenModTreeModules(dMod []byte, modEvents, modAreaEvents []KernelTe
 			// Fallback for synthetic tests without AuxAddr populated on EVT_MODULE_META.
 			if _, ok := activeByName[ev.Name]; ok {
 				continue
+			}
+		}
+		if ev.Name != "" {
+			if _, isLate := lateLoaded[ev.Name]; isLate {
+				if _, inActiveByName := activeByName[ev.Name]; !inActiveByName {
+					continue
+				}
 			}
 		}
 		label := ev.Name

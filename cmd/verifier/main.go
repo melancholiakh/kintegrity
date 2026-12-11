@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -408,8 +409,32 @@ func (s *Server) SetMaintenanceWindow(d time.Duration) {
 		s.maintenanceTargets = make(map[string]*fingerprint.Fingerprint)
 	} else {
 		s.maintenanceUntil = time.Now().Add(d)
+		s.clearUnexpectedCohortLocked("")
 	}
 	s.mu.Unlock()
+}
+
+type unauthMigration struct {
+	from string
+	to   string
+}
+
+func appendUniqueComponent(list []string, item string) []string {
+	for _, existing := range list {
+		if existing == item {
+			return list
+		}
+	}
+	return append(list, item)
+}
+
+func (s *Server) clearUnexpectedCohortLocked(targetCohort string) {
+	for _, st := range s.states {
+		if targetCohort == "" || st.UnexpectedCohortTo == targetCohort {
+			st.UnexpectedCohortFrom = ""
+			st.UnexpectedCohortTo = ""
+		}
+	}
 }
 
 // verifyPeerNodeIdentity returns the verified client certificate CommonName (or "" if unavailable in insecure-dev)
@@ -643,13 +668,28 @@ func (s *Server) ingestReport(_ context.Context, rep agent.SignedReport, now tim
 	}
 
 	oldCohort, hasOld := s.nodeCohort[node]
-	unexpectedCohortChange := hasOld && oldCohort != cohortID && !evalCfg.MaintenanceActive
 	if hasOld && oldCohort != cohortID {
 		s.evictFromCohortLocked(node, oldCohort)
-	} else if !hasOld {
-		s.nodeStatus.DeleteLabelValues(node, "unverified")
-		s.nodeQuorum.DeleteLabelValues(node, "unverified")
-		s.nodeDev.DeleteLabelValues(node, "unverified")
+		if !evalCfg.MaintenanceActive {
+			existingSt.UnexpectedCohortFrom = oldCohort
+			existingSt.UnexpectedCohortTo = cohortID
+		} else {
+			existingSt.UnexpectedCohortFrom = ""
+			existingSt.UnexpectedCohortTo = ""
+		}
+	} else {
+		if !hasOld {
+			s.nodeStatus.DeleteLabelValues(node, "unverified")
+			s.nodeQuorum.DeleteLabelValues(node, "unverified")
+			s.nodeDev.DeleteLabelValues(node, "unverified")
+		}
+		if evalCfg.MaintenanceActive {
+			existingSt.UnexpectedCohortFrom = ""
+			existingSt.UnexpectedCohortTo = ""
+		}
+	}
+	if evalCfg.MaintenanceActive {
+		s.clearUnexpectedCohortLocked("")
 	}
 	s.nodeCohort[node] = cohortID
 
@@ -670,6 +710,7 @@ func (s *Server) ingestReport(_ context.Context, rep agent.SignedReport, now tim
 	deadline := s.period + time.Duration(s.cfg.MaxJitterMs)*time.Millisecond
 	snapshot := make([]fingerprint.Fingerprint, 0, len(s.cohorts[cohortID]))
 	snapshotByNode := make(map[string]fingerprint.Fingerprint, len(s.cohorts[cohortID]))
+	unauthMigs := make(map[string]unauthMigration)
 	for n, fp := range s.cohorts[cohortID] {
 		if n != node {
 			if peerSt, ok := s.states[n]; ok {
@@ -682,6 +723,9 @@ func (s *Server) ingestReport(_ context.Context, rep agent.SignedReport, now tim
 					continue
 				}
 			}
+		}
+		if st := s.states[n]; st != nil && st.UnexpectedCohortFrom != "" && !evalCfg.MaintenanceActive {
+			unauthMigs[n] = unauthMigration{from: st.UnexpectedCohortFrom, to: st.UnexpectedCohortTo}
 		}
 		snapshot = append(snapshot, fp)
 		snapshotByNode[n] = fp
@@ -705,13 +749,19 @@ func (s *Server) ingestReport(_ context.Context, rep agent.SignedReport, now tim
 	for i := range results {
 		if results[i].NodeName == node {
 			results[i].IntegrityValid = true
-			if unexpectedCohortChange {
-				results[i].AnomalousComponents = append(results[i].AnomalousComponents, "cohort_migration")
-				if results[i].Status == verifier.StatusOK {
-					results[i].Status = verifier.StatusSuspicious
-					results[i].Reason = fmt.Sprintf("unexpected cohort change outside maintenance window (%s -> %s)", oldCohort, cohortID)
+		}
+		if !evalCfg.MaintenanceActive {
+			if mig, flagged := unauthMigs[results[i].NodeName]; flagged {
+				wasOK := results[i].Status == verifier.StatusOK
+				results[i].AnomalousComponents = appendUniqueComponent(results[i].AnomalousComponents, "cohort_migration")
+				results[i].Status = verifier.StatusCompromised
+				results[i].MedianDeviation = math.Max(results[i].MedianDeviation, evalCfg.ThetaDelta)
+				results[i].QuorumRatio = 0.0
+				migMsg := fmt.Sprintf("unexpected cohort change outside maintenance window (%s -> %s)", mig.from, mig.to)
+				if results[i].Reason == "" || wasOK {
+					results[i].Reason = migMsg
 				} else {
-					results[i].Reason = fmt.Sprintf("%s; unexpected cohort change (%s -> %s)", results[i].Reason, oldCohort, cohortID)
+					results[i].Reason = results[i].Reason + "; " + migMsg
 				}
 			}
 		}
@@ -719,7 +769,7 @@ func (s *Server) ingestReport(_ context.Context, rep agent.SignedReport, now tim
 		if res.Status == verifier.StatusOK {
 			cleanNodes[res.NodeName] = struct{}{}
 		}
-		if warmupActive && res.Status == verifier.StatusSuspicious && !(unexpectedCohortChange && res.NodeName == node) {
+		if warmupActive && res.Status == verifier.StatusSuspicious {
 			continue
 		}
 		if evalCfg.MaintenanceActive && res.Status == verifier.StatusSuspicious && res.Reason == verifier.ReasonRollingUpdateInProgress {
@@ -1050,6 +1100,7 @@ func (s *Server) LoadBaselineFile(path string) error {
 	for _, fp := range list {
 		cp := fp
 		s.baselines[fp.CohortID] = &cp
+		s.clearUnexpectedCohortLocked(fp.CohortID)
 	}
 	return nil
 }
@@ -1080,6 +1131,7 @@ func (s *Server) handleBaseline(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	fpCopy := fp
 	s.baselines[fp.CohortID] = &fpCopy
+	s.clearUnexpectedCohortLocked(fp.CohortID)
 	s.mu.Unlock()
 
 	w.WriteHeader(http.StatusCreated)
@@ -1246,6 +1298,7 @@ func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {
 		s.maintenanceTargets = make(map[string]*fingerprint.Fingerprint)
 	} else {
 		s.maintenanceUntil = now.Add(time.Duration(req.DurationS) * time.Second)
+		s.clearUnexpectedCohortLocked("")
 		if req.TargetBaseline != nil {
 			targetCopy := *req.TargetBaseline
 			s.maintenanceTargets[targetCopy.CohortID] = &targetCopy

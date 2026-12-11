@@ -2924,7 +2924,7 @@ func TestUnexpectedCohortChangeOutsideMaintenanceEmitsAlert(t *testing.T) {
 		},
 	}
 	var alerts []alerter.SIEMAlert
-	srv := NewServer(verifier.Config{}, 5*time.Second, keys, time.Second, func(ev alerter.SIEMAlert) {
+	srv := NewServer(verifier.Config{Epsilon: 0.08, ThetaDelta: 0.15}, 5*time.Second, keys, time.Second, func(ev alerter.SIEMAlert) {
 		alerts = append(alerts, ev)
 	}, nil)
 	srv.SetWarmup(time.Minute)
@@ -2942,7 +2942,7 @@ func TestUnexpectedCohortChangeOutsideMaintenanceEmitsAlert(t *testing.T) {
 		t.Fatalf("expected no alerts on initial 3-node cohort, got %+v", alerts)
 	}
 
-	// Cohort change outside maintenance window -> must emit alert with cohort_migration.
+	// Cohort change outside maintenance window -> must emit CRITICAL StatusCompromised with cohort_migration.
 	t1 := t0.Add(5 * time.Second)
 	rep2 := buildNodePayload("w-coh", 0xffffffff81000000, false, 2, keys.NodeKeys["w-coh"])
 	rep2.Fingerprint.LoadedWhitelistedModules = []string{"cilium"}
@@ -2950,28 +2950,221 @@ func TestUnexpectedCohortChangeOutsideMaintenanceEmitsAlert(t *testing.T) {
 	rep2.Fingerprint.TimestampMs = uint64(t1.UnixMilli())
 	rep2.HMACSignature = agent.ComputeReportHMAC(rep2.Fingerprint, 2, keys.NodeKeys["w-coh"])
 	res2, ok := srv.ingestReport(context.Background(), rep2, t1)
-	if !ok || len(res2) != 1 || res2[0].Status != verifier.StatusSuspicious {
-		t.Fatalf("expected StatusSuspicious on unexpected cohort change, got ok=%v res=%+v", ok, res2)
+	if !ok || len(res2) != 1 || res2[0].Status != verifier.StatusCompromised {
+		t.Fatalf("expected StatusCompromised on unexpected cohort change, got ok=%v res=%+v", ok, res2)
 	}
-	if len(alerts) != 1 || !strings.Contains(alerts[0].Reason, "unexpected cohort change") {
-		t.Fatalf("expected SIEM alert for unexpected cohort change, got %+v", alerts)
+	if len(alerts) != 1 || alerts[0].Severity != "CRITICAL" || !strings.Contains(alerts[0].Reason, "unexpected cohort change") {
+		t.Fatalf("expected CRITICAL SIEM alert for unexpected cohort change, got %+v", alerts)
+	}
+	if _, poisoned := srv.prevCohorts[rep2.Fingerprint.CohortID]["w-coh"]; poisoned {
+		t.Fatalf("expected compromised node NOT to poison prevCohorts")
 	}
 
-	// Cohort change INSIDE maintenance window -> no unexpected cohort change alert.
+	// Second tick outside maintenance window -> must persist StatusCompromised and cohort_migration.
+	alerts = nil
+	t1b := t1.Add(5 * time.Second)
+	rep2b := buildNodePayload("w-coh", 0xffffffff81000000, false, 3, keys.NodeKeys["w-coh"])
+	rep2b.Fingerprint.LoadedWhitelistedModules = []string{"cilium"}
+	rep2b.Fingerprint.CohortID = rep2.Fingerprint.CohortID
+	rep2b.Fingerprint.EDyn = []float64{2.1, 1505, 18.6}
+	rep2b.Fingerprint.TimestampMs = uint64(t1b.UnixMilli())
+	rep2b.HMACSignature = agent.ComputeReportHMAC(rep2b.Fingerprint, 3, keys.NodeKeys["w-coh"])
+	res2b, ok2b := srv.ingestReport(context.Background(), rep2b, t1b)
+	if !ok2b || len(res2b) != 1 || res2b[0].Status != verifier.StatusCompromised {
+		t.Fatalf("expected persistent StatusCompromised on 2nd tick, got ok=%v res=%+v", ok2b, res2b)
+	}
+	hasMig := false
+	for _, c := range res2b[0].AnomalousComponents {
+		if c == "cohort_migration" {
+			hasMig = true
+		}
+	}
+	if !hasMig {
+		t.Fatalf("expected cohort_migration component on 2nd tick, got %+v", res2b[0].AnomalousComponents)
+	}
+	if _, poisoned := srv.prevCohorts[rep2b.Fingerprint.CohortID]["w-coh"]; poisoned {
+		t.Fatalf("expected persistent compromised node NOT to poison prevCohorts on 2nd tick")
+	}
+
+	// Registering trusted F_ref via POST /api/v1/baseline clears the migration lock.
+	baseBody, _ := json.Marshal(rep2b.Fingerprint)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/baseline", bytes.NewReader(baseBody))
+	rec := httptest.NewRecorder()
+	srv.handleBaseline(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 from handleBaseline, got %d: %s", rec.Code, rec.Body.String())
+	}
+	t1c := t1b.Add(5 * time.Second)
+	rep2c := buildNodePayload("w-coh", 0xffffffff81000000, false, 4, keys.NodeKeys["w-coh"])
+	rep2c.Fingerprint.LoadedWhitelistedModules = []string{"cilium"}
+	rep2c.Fingerprint.CohortID = rep2.Fingerprint.CohortID
+	rep2c.Fingerprint.EDyn = []float64{2.1, 1505, 18.6}
+	rep2c.Fingerprint.TimestampMs = uint64(t1c.UnixMilli())
+	rep2c.HMACSignature = agent.ComputeReportHMAC(rep2c.Fingerprint, 4, keys.NodeKeys["w-coh"])
+	res2c, ok2c := srv.ingestReport(context.Background(), rep2c, t1c)
+	if !ok2c || len(res2c) != 1 || res2c[0].Status != verifier.StatusOK {
+		t.Fatalf("expected StatusOK after baseline registration, got ok=%v res=%+v", ok2c, res2c)
+	}
+
+	// Cohort change INSIDE maintenance window -> clears flag and no unexpected cohort change alert.
 	alerts = nil
 	srv.SetMaintenanceWindow(2 * time.Minute)
-	t2 := t1.Add(5 * time.Second)
-	rep3 := buildNodePayload("w-coh", 0xffffffff81000000, false, 3, keys.NodeKeys["w-coh"])
+	t2 := t1c.Add(5 * time.Second)
+	rep3 := buildNodePayload("w-coh", 0xffffffff81000000, false, 5, keys.NodeKeys["w-coh"])
 	rep3.Fingerprint.ELFBuildID = "6.8.0-151-new"
 	rep3.Fingerprint.CohortID = fingerprint.ComputeCohortIDFromMeta(rep3.Fingerprint.ELFBuildID, rep3.Fingerprint.Arch, rep3.Fingerprint.NodePool, rep3.Fingerprint.LoadedWhitelistedModules)
+	rep3.Fingerprint.EDyn = []float64{2.3, 1515, 18.8}
 	rep3.Fingerprint.TimestampMs = uint64(t2.UnixMilli())
-	rep3.HMACSignature = agent.ComputeReportHMAC(rep3.Fingerprint, 3, keys.NodeKeys["w-coh"])
+	rep3.HMACSignature = agent.ComputeReportHMAC(rep3.Fingerprint, 5, keys.NodeKeys["w-coh"])
 	if _, ok := srv.ingestReport(context.Background(), rep3, t2); !ok {
 		t.Fatal("expected maintenance cohort migration accepted")
 	}
 	for _, a := range alerts {
 		if strings.Contains(a.Reason, "unexpected cohort change") {
 			t.Fatalf("did not expect unexpected-cohort-change alert during maintenance: %+v", a)
+		}
+	}
+}
+
+func TestUnexpectedCohortChangePersistsAcrossPeerTicks(t *testing.T) {
+	keys := KeyStore{
+		NodeKeys: map[string][]byte{
+			"w1":    []byte("w1-secret-key-0123456789abcdefgh"),
+			"w2":    []byte("w2-secret-key-0123456789abcdefgh"),
+			"w3":    []byte("w3-secret-key-0123456789abcdefgh"),
+			"w-mig": []byte("w-mig-secret-key-0123456789abcde"),
+		},
+	}
+	srv := NewServer(verifier.Config{Epsilon: 0.08, ThetaDelta: 0.15}, 5*time.Second, keys, time.Second, nil, nil)
+	srv.SetWarmup(time.Minute)
+	t0 := time.Now()
+
+	// w1, w2, w3 start in cohort B (with cilium); w-mig starts in cohort A (without cilium).
+	var cohortB string
+	for _, n := range []string{"w1", "w2", "w3"} {
+		rep := buildNodePayload(n, 0xffffffff81000000, false, 1, keys.NodeKeys[n])
+		rep.Fingerprint.LoadedWhitelistedModules = []string{"cilium"}
+		rep.Fingerprint.CohortID = fingerprint.ComputeCohortIDFromMeta(rep.Fingerprint.ELFBuildID, rep.Fingerprint.Arch, rep.Fingerprint.NodePool, rep.Fingerprint.LoadedWhitelistedModules)
+		cohortB = rep.Fingerprint.CohortID
+		rep.Fingerprint.TimestampMs = uint64(t0.UnixMilli())
+		rep.HMACSignature = agent.ComputeReportHMAC(rep.Fingerprint, 1, keys.NodeKeys[n])
+		if _, ok := srv.ingestReport(context.Background(), rep, t0); !ok {
+			t.Fatalf("expected initial report for %s accepted", n)
+		}
+	}
+	repMigA := buildNodePayload("w-mig", 0xffffffff81000000, false, 1, keys.NodeKeys["w-mig"])
+	repMigA.Fingerprint.TimestampMs = uint64(t0.UnixMilli())
+	repMigA.HMACSignature = agent.ComputeReportHMAC(repMigA.Fingerprint, 1, keys.NodeKeys["w-mig"])
+	if _, ok := srv.ingestReport(context.Background(), repMigA, t0); !ok {
+		t.Fatal("expected initial report for w-mig accepted")
+	}
+
+	// w-mig migrates into cohort B outside maintenance window with clean digests matching w1..w3.
+	t1 := t0.Add(2 * time.Second)
+	repMigB := buildNodePayload("w-mig", 0xffffffff81000000, false, 2, keys.NodeKeys["w-mig"])
+	repMigB.Fingerprint.LoadedWhitelistedModules = []string{"cilium"}
+	repMigB.Fingerprint.CohortID = cohortB
+	repMigB.Fingerprint.EDyn = []float64{2.1, 1505, 18.6}
+	repMigB.Fingerprint.TimestampMs = uint64(t1.UnixMilli())
+	repMigB.HMACSignature = agent.ComputeReportHMAC(repMigB.Fingerprint, 2, keys.NodeKeys["w-mig"])
+	resMig, okMig := srv.ingestReport(context.Background(), repMigB, t1)
+	if !okMig {
+		t.Fatal("expected w-mig migration report accepted")
+	}
+	byNode1 := map[string]verifier.ComparisonResult{}
+	for _, r := range resMig {
+		byNode1[r.NodeName] = r
+	}
+	if byNode1["w-mig"].Status != verifier.StatusCompromised {
+		t.Fatalf("expected w-mig StatusCompromised on migration, got %+v", byNode1["w-mig"])
+	}
+	for _, peer := range []string{"w1", "w2", "w3"} {
+		if byNode1[peer].Status != verifier.StatusOK {
+			t.Fatalf("expected peer %s StatusOK, got %+v", peer, byNode1[peer])
+		}
+	}
+
+	// Clean peer w1 sends its next tick in cohort B -> w-mig MUST stay StatusCompromised + cohort_migration!
+	t2 := t0.Add(5 * time.Second)
+	repW1 := buildNodePayload("w1", 0xffffffff81000000, false, 2, keys.NodeKeys["w1"])
+	repW1.Fingerprint.LoadedWhitelistedModules = []string{"cilium"}
+	repW1.Fingerprint.CohortID = cohortB
+	repW1.Fingerprint.EDyn = []float64{2.1, 1505, 18.6}
+	repW1.Fingerprint.TimestampMs = uint64(t2.UnixMilli())
+	repW1.HMACSignature = agent.ComputeReportHMAC(repW1.Fingerprint, 2, keys.NodeKeys["w1"])
+	resW1, okW1 := srv.ingestReport(context.Background(), repW1, t2)
+	if !okW1 {
+		t.Fatal("expected peer w1 tick accepted")
+	}
+	byNode2 := map[string]verifier.ComparisonResult{}
+	for _, r := range resW1 {
+		byNode2[r.NodeName] = r
+	}
+	migRes := byNode2["w-mig"]
+	if migRes.Status != verifier.StatusCompromised || migRes.QuorumRatio != 0.0 {
+		t.Fatalf("expected w-mig to remain StatusCompromised with QuorumRatio=0 after peer tick, got %+v", migRes)
+	}
+	hasMigComp := false
+	for _, c := range migRes.AnomalousComponents {
+		if c == "cohort_migration" {
+			hasMigComp = true
+		}
+	}
+	if !hasMigComp {
+		t.Fatalf("expected cohort_migration on w-mig after peer tick, got %+v", migRes.AnomalousComponents)
+	}
+	if _, poisoned := srv.prevCohorts[cohortB]["w-mig"]; poisoned {
+		t.Fatal("expected w-mig NOT to enter srv.prevCohorts[cohortB] after peer tick")
+	}
+
+	// Check /api/v1/status and /metrics preserve StatusCompromised (1) for w-mig.
+	stRec := httptest.NewRecorder()
+	srv.handleStatus(stRec, httptest.NewRequest(http.MethodGet, "/api/v1/status", nil))
+	var stMap map[string][]verifier.ComparisonResult
+	if err := json.Unmarshal(stRec.Body.Bytes(), &stMap); err != nil {
+		t.Fatalf("unmarshal /api/v1/status failed: %v", err)
+	}
+	foundInStatus := false
+	for _, r := range stMap[cohortB] {
+		if r.NodeName == "w-mig" {
+			foundInStatus = true
+			if r.Status != verifier.StatusCompromised {
+				t.Fatalf("expected /api/v1/status w-mig StatusCompromised, got %+v", r)
+			}
+		}
+	}
+	if !foundInStatus {
+		t.Fatalf("w-mig missing from /api/v1/status[%s]", cohortB)
+	}
+
+	mRec := httptest.NewRecorder()
+	srv.MetricsHandler().ServeHTTP(mRec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	wantMetric := fmt.Sprintf(`kintegrity_node_status{cohort="%s",node="w-mig"} 1`, cohortB)
+	if !strings.Contains(mRec.Body.String(), wantMetric) {
+		t.Fatalf("expected metric %q in /metrics output", wantMetric)
+	}
+
+	// Register trusted baseline for cohortB via POST /api/v1/baseline -> next tick clears w-mig to StatusOK.
+	baseBody, _ := json.Marshal(repMigB.Fingerprint)
+	bRec := httptest.NewRecorder()
+	srv.handleBaseline(bRec, httptest.NewRequest(http.MethodPost, "/api/v1/baseline", bytes.NewReader(baseBody)))
+	if bRec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 from handleBaseline, got %d", bRec.Code)
+	}
+	t3 := t1.Add(5 * time.Second)
+	repMigB2 := buildNodePayload("w-mig", 0xffffffff81000000, false, 3, keys.NodeKeys["w-mig"])
+	repMigB2.Fingerprint.LoadedWhitelistedModules = []string{"cilium"}
+	repMigB2.Fingerprint.CohortID = cohortB
+	repMigB2.Fingerprint.EDyn = []float64{2.1, 1505, 18.6}
+	repMigB2.Fingerprint.TimestampMs = uint64(t3.UnixMilli())
+	repMigB2.HMACSignature = agent.ComputeReportHMAC(repMigB2.Fingerprint, 3, keys.NodeKeys["w-mig"])
+	resAfter, okAfter := srv.ingestReport(context.Background(), repMigB2, t3)
+	if !okAfter {
+		t.Fatal("expected w-mig post-baseline tick accepted")
+	}
+	for _, r := range resAfter {
+		if r.NodeName == "w-mig" && r.Status != verifier.StatusOK {
+			t.Fatalf("expected w-mig StatusOK after baseline registration, got %+v", r)
 		}
 	}
 }

@@ -9,6 +9,7 @@ STAGE="${1:-all}"
 SOAK_SECONDS="${SOAK_SECONDS:-18000}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SOFTWARE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 RAW_DIR="$SCRIPT_DIR/raw_live"
 mkdir -p "$RAW_DIR"
 
@@ -870,6 +871,66 @@ run_chrony_soak_30m() {
   ssh_cp "sudo kubectl delete deployment soak-nginx --ignore-not-found >/dev/null 2>&1 || true"
 }
 
+run_verify_v120_mod_tree() {
+  echo "=== [v1.2.0] Runtime mod_tree (T=11) & Preloaded DKOM Verification ==="
+  local out="$RAW_DIR/live_v120_mod_tree_verify.txt"
+  ensure_w3_isolated
+  rollback_worker03
+
+  # Build current linux/amd64 kintegrity-agent if available locally, then stage to worker-03
+  if command -v go >/dev/null 2>&1 && [ -f "$SOFTWARE_DIR/cmd/agent/main.go" ]; then
+    (cd "$SOFTWARE_DIR" && GOOS=linux GOARCH=amd64 go build -o /tmp/kintegrity-agent-v120 ./cmd/agent)
+    scp "${SSH_OPTS[@]}" /tmp/kintegrity-agent-v120 "${SSH_USER}@${W3_IP}:/tmp/kintegrity-agent" >/dev/null
+    ssh_w3 "chmod +x /tmp/kintegrity-agent"
+    rm -f /tmp/kintegrity-agent-v120
+  fi
+
+  local bpf_obj_remote="/tmp/kintegrity.bpf.o"
+  if [ -f "$SOFTWARE_DIR/bpf/kintegrity.bpf.o" ]; then
+    scp "${SSH_OPTS[@]}" "$SOFTWARE_DIR/bpf/kintegrity.bpf.o" "${SSH_USER}@${W3_IP}:/tmp/kintegrity.bpf.o" >/dev/null
+  else
+    ssh_w3 "sudo rm -rf /tmp/kintegrity-bpf-build && mkdir -p /tmp/kintegrity-bpf-build/bpf && sudo bpftool btf dump file /sys/kernel/btf/vmlinux format c > /tmp/kintegrity-bpf-build/bpf/vmlinux.h"
+    scp "${SSH_OPTS[@]}" "$SOFTWARE_DIR/bpf/kintegrity.bpf.c" "${SSH_USER}@${W3_IP}:/tmp/kintegrity-bpf-build/bpf/kintegrity.bpf.c" >/dev/null
+    scp "${SSH_OPTS[@]}" "$SOFTWARE_DIR/Makefile" "${SSH_USER}@${W3_IP}:/tmp/kintegrity-bpf-build/Makefile" >/dev/null
+    ssh_w3 "make -C /tmp/kintegrity-bpf-build bpf >/dev/null"
+    bpf_obj_remote="/tmp/kintegrity-bpf-build/bpf/kintegrity.bpf.o"
+  fi
+
+  {
+    echo "### 1. BTF mod_tree TYPE CHECK ON worker-03 ###"
+    ssh_w3 "uname -r; sudo bpftool btf dump file /sys/kernel/btf/vmlinux | grep -E \"STRUCT 'mod_tree_(root|node)'\" || true"
+
+    echo ""
+    echo "### 2. CLEAN SNAPSHOT CHECK (T=11 vs T=2) ###"
+    local clean_snap t11_cnt t2_cnt clean_anom_cnt
+    clean_snap="$(ssh_w3 "sudo /tmp/kintegrity-agent --dump-snapshot --bpf-obj=${bpf_obj_remote} 2>&1 || true")"
+    t11_cnt="$(echo "$clean_snap" | grep -c '^T=11 ' || true)"
+    t2_cnt="$(echo "$clean_snap" | grep -c '^T=2 ' || true)"
+    clean_anom_cnt="$(echo "$clean_snap" | grep -c '^ANOMALY=' || true)"
+    echo "CLEAN_T11_COUNT=$t11_cnt CLEAN_T2_COUNT=$t2_cnt CLEAN_ANOMALIES_COUNT=$clean_anom_cnt"
+    if [ "$t11_cnt" -eq 0 ]; then
+      echo "DIAGNOSTIC: T=11 (EVT_MODULE_AREA) count is 0 — check BTF type mod_tree_root or AnchorModTree initialization"
+    fi
+    echo "$clean_snap" | grep -E '^(NODE=|T=(2|11) |ANOMALY=)' | head -n 25 || true
+
+    echo ""
+    echo "### 3. PRELOADED DKOM CHECK (insmod diamorphine.ko before agent) ###"
+    ssh_w3 "sudo insmod /tmp/diamorphine.ko"
+    local dkom_snap dkom_t11 dkom_t2 dkom_anom
+    dkom_snap="$(ssh_w3 "sudo /tmp/kintegrity-agent --dump-snapshot --bpf-obj=${bpf_obj_remote} 2>&1 || true")"
+    dkom_t11="$(echo "$dkom_snap" | grep '^T=11 ' | grep 'diamorphine' || true)"
+    dkom_t2="$(echo "$dkom_snap" | grep '^T=2 ' | grep 'diamorphine' || true)"
+    dkom_anom="$(echo "$dkom_snap" | grep '^ANOMALY=' | grep -i 'preloaded DKOM' | head -n 1 || true)"
+    echo "PRELOADED_T11_DIAMORPHINE=${dkom_t11:-NONE}"
+    echo "PRELOADED_T2_DIAMORPHINE=${dkom_t2:-NONE}"
+    echo "PRELOADED_DKOM_ANOMALY=${dkom_anom:-NONE}"
+    echo "$dkom_snap" | grep -iE '^(NODE=|ANOMALY=|T=11 ).*(diamorphine|preloaded|NODE=)' | head -n 20 || true
+  } > "$out"
+
+  rollback_worker03
+  echo "Saved: $out"
+}
+
 case "$STAGE" in
   ablation)           run_ablation ;;
   ablation5)          run_ablation_5trials ;;
@@ -880,6 +941,7 @@ case "$STAGE" in
   fp_maintenance)     run_fp_and_maintenance ;;
   chrony_soak_30m)    run_chrony_soak_30m ;;
   r7_rolling_update)  run_r7_rolling_update ;;
+  verify_v120_mod_tree) run_verify_v120_mod_tree ;;
   all)
     run_ablation
     run_ablation_5trials
@@ -893,7 +955,7 @@ case "$STAGE" in
     rollback_worker03
     ;;
   *)
-    echo "Usage: $0 [all|ablation|ablation5|diamorphine10|watchdog10|tracee_kovid|kovid10|fp_maintenance|chrony_soak_30m|r7_rolling_update]" >&2
+    echo "Usage: $0 [all|ablation|ablation5|diamorphine10|watchdog10|tracee_kovid|kovid10|fp_maintenance|chrony_soak_30m|r7_rolling_update|verify_v120_mod_tree]" >&2
     exit 1
     ;;
 esac

@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/melancholiakh/kintegrity/internal/fingerprint"
 )
 
 func TestNormalizeGRPCTarget(t *testing.T) {
@@ -77,5 +80,37 @@ func TestHMACKeyReloaderHotRotationAndFallback(t *testing.T) {
 	_ = os.Chtimes(keyPath, future2, future2)
 	if got, err := r.get(); err != nil || !bytes.Equal(got, keyV2) {
 		t.Fatalf("expected fallback to previous keyV2 on invalid reload, got (%q, %v)", got, err)
+	}
+}
+
+func TestFormatSnapshotDumpIncludesAuxAndAnomalies(t *testing.T) {
+	base := uint64(0xffffffff81000000)
+	lay := fingerprint.KernelLayout{
+		NodeName:   "worker-03",
+		BaseAddr:   base,
+		EndAddr:    base + 0x1400000,
+		StaticBase: base,
+		ELFBuildID: "6.8.0-149-generic",
+		Arch:       "amd64",
+		Modules: []fingerprint.ModuleRange{
+			{ID: "overlay", Base: 0xffffffffc0100000, Size: 0x10000, Signed: true, InSysfs: true},
+		},
+	}
+	events := []fingerprint.KernelTelemetryEvent{
+		{EventType: 2, Index: 0, Name: "overlay", PtrAddr: 0xffffffffc0100000, AuxAddr: 0xffffffffc0105000},
+		{EventType: 11, Index: 0, Name: "overlay", PtrAddr: 0xffffffffc0100000, AuxAddr: 0xffffffffc0105000},
+		{EventType: 11, Index: 1, Name: "diamorphine", PtrAddr: 0xffffffffc0e00000, AuxAddr: 0xffffffffc0e12140},
+	}
+	var buf bytes.Buffer
+	formatSnapshotDump(&buf, lay, events, []float64{1.0, 100.0, 2.0})
+	out := buf.String()
+	if !strings.Contains(out, "NODE=worker-03 COHORT=") {
+		t.Fatalf("expected NODE= header, got:\n%s", out)
+	}
+	if !strings.Contains(out, "T=11 I=1 NAME=diamorphine") || !strings.Contains(out, "AUX=0xffffffffc0e12140") {
+		t.Fatalf("expected T=11 diamorphine with AUX=0x..., got:\n%s", out)
+	}
+	if !strings.Contains(out, "ANOMALY=") || !strings.Contains(out, "preloaded DKOM") {
+		t.Fatalf("expected ANOMALY=... preloaded DKOM line, got:\n%s", out)
 	}
 }

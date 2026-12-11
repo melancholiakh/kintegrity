@@ -59,13 +59,15 @@ const MaxDynHistoryWindow = 8
 
 // NodeState tracks monotonic counters, HMAC keys, last accepted signature, heartbeat, and prior snapshots per node.
 type NodeState struct {
-	HMACKey         []byte
-	LastHMAC        []byte
-	LastCounter     uint64
-	LastSeen        time.Time
-	LastReport      *fingerprint.Fingerprint
-	DynHistory      [][]float64
-	IntegrityFailed bool
+	HMACKey              []byte
+	LastHMAC             []byte
+	LastCounter          uint64
+	LastSeen             time.Time
+	LastReport           *fingerprint.Fingerprint
+	DynHistory           [][]float64
+	IntegrityFailed      bool
+	UnexpectedCohortFrom string // Non-empty if node changed CohortID outside MaintenanceActive
+	UnexpectedCohortTo   string
 }
 
 // ComparisonResult holds the full evaluation outcome for a node.
