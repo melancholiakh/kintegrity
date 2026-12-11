@@ -952,7 +952,7 @@ case "$STAGE" in
     run_fp_and_maintenance
     run_chrony_soak_30m
     run_r7_rolling_update
-    rollback_worker03
+    run_verify_v120_mod_tree
     ;;
   *)
     echo "Usage: $0 [all|ablation|ablation5|diamorphine10|watchdog10|tracee_kovid|kovid10|fp_maintenance|chrony_soak_30m|r7_rolling_update|verify_v120_mod_tree]" >&2

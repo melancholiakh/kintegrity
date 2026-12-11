@@ -894,11 +894,11 @@ def run_all() -> dict:
             f"Стенд (v1.1.1): {d10['detected_count']}/{d10['count']} Diamorphine ({d10_med_ua} с), "
             f"{k10['detected_count']}/{k10['count']} KoviD ({k10_med_ua} с), "
             f"абляція quorum-only {ab5['detected_count']}/{ab5['count']} ({ab5_med_ua} с), "
-            f"{soak_lbl} ({fp_m['soak_new_alerts']} FP); {total_go} Go-сценаріїв "
+            f"{soak_lbl} ({fp_m['soak_new_alerts']} хибних тривог); {total_go} Go-сценаріїв "
             f"(local-only v1.1.1 пропустив попередньо завантажений Diamorphine; mod_tree додано у v1.2.0)"
         )
     else:
-        kint_live_eval = f"Стенд (v1.1.1): {d10['detected_count']}/{d10['count']} Diamorphine ({d10_med_ua} с), абляція B ({ab5_med_ua} с), {soak_lbl} ({fp_m['soak_new_alerts']} FP); {total_go} Go-сценаріїв"
+        kint_live_eval = f"Стенд (v1.1.1): {d10['detected_count']}/{d10['count']} Diamorphine ({d10_med_ua} с), абляція B ({ab5_med_ua} с), {soak_lbl} ({fp_m['soak_new_alerts']} хибних тривог); {total_go} Go-сценаріїв"
     tools_cmp = [
         {
             "tool": "kintegrity (розроблений)",

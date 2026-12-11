@@ -419,33 +419,33 @@
   "scaling": [
     {
       "nodes": 3,
-      "cycle_ms_go": 0.0031
+      "cycle_ms_go": 0.0033
     },
     {
       "nodes": 6,
-      "cycle_ms_go": 0.0169
+      "cycle_ms_go": 0.0252
     },
     {
       "nodes": 12,
-      "cycle_ms_go": 0.087
+      "cycle_ms_go": 0.0942
     },
     {
       "nodes": 24,
-      "cycle_ms_go": 0.3474
+      "cycle_ms_go": 0.3841
     },
     {
       "nodes": 36,
-      "cycle_ms_go": 0.7036
+      "cycle_ms_go": 0.8059
     },
     {
       "nodes": 50,
-      "cycle_ms_go": 1.4819
+      "cycle_ms_go": 1.6286
     }
   ],
   "fingerprint_benchmark": {
     "events": 416,
-    "ns_per_op": 352117.0,
-    "ms_per_op": 0.3521
+    "ns_per_op": 280367.0,
+    "ms_per_op": 0.2804
   },
   "tools_comparison": [
     {
@@ -456,7 +456,7 @@
       "dkom_detection": "Так (module_load/free + sysfs; mod_tree у v1.2.0)",
       "kaslr_resilient": true,
       "cross_node": true,
-      "live_eval": "Стенд (v1.1.1): 10/10 Diamorphine (0,344 с), 10/10 KoviD (0,355 с), абляція quorum-only 5/5 (6,679 с), 5,0 год / 25,0 вузло-год (0 FP); 120 Go-сценаріїв (local-only v1.1.1 пропустив попередньо завантажений Diamorphine; mod_tree додано у v1.2.0)"
+      "live_eval": "Стенд (v1.1.1): 10/10 Diamorphine (0,344 с), 10/10 KoviD (0,355 с), абляція quorum-only 5/5 (6,679 с), 5,0 год / 25,0 вузло-год (0 хибних тривог); 120 Go-сценаріїв (local-only v1.1.1 пропустив попередньо завантажений Diamorphine; mod_tree додано у v1.2.0)"
     },
     {
       "tool": "LKRG (Openwall)",
